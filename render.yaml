@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: card-arena
+    name: happy-card
     runtime: node
     buildCommand: npm install
     startCommand: npm start
@@ -10,6 +10,6 @@ services:
       - key: DATA_DIR
         value: /var/data
     disk:
-      name: card-arena-data
+      name: happy-card-data
       mountPath: /var/data
       sizeGB: 1

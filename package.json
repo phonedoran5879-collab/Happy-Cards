@@ -1,5 +1,5 @@
 {
-  "name": "card-arena-3d-tcg",
+  "name": "happy-card",
   "version": "0.1.0",
   "description": "3D TCG 온라인 2인 대전 시뮬레이터 (Render 서버용)",
   "main": "server.js",

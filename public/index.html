@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>CARD ARENA — 3D TCG 대전</title>
+<title>HAPPY CARD — 해피 카드 3D TCG 대전</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.39.3/dist/galmuri.css">
 <link rel="stylesheet" href="/style.css">
@@ -15,7 +15,9 @@
   <!-- 로그인 -->
   <section id="scr-login" class="screen center">
     <div class="logo-wrap">
-      <div class="logo px">CARD ARENA</div>
+      <div class="logo-badge">🃏</div>
+      <div class="logo px">HAPPY CARD</div>
+      <div class="logo-ko px">해 피 카 드</div>
       <div class="logo-sub">3D TCG 온라인 대전</div>
     </div>
     <div class="panel login-box">
@@ -33,14 +35,16 @@
   <section id="scr-menu" class="screen">
     <div class="topbar panel">
       <div class="tb-user"><span id="tb-name"></span><span id="tb-rec" class="dim"></span></div>
-      <div class="tb-right"><span class="coins" id="tb-coins">💰 0</span><button class="ghost sm" id="btn-mute">🔊</button><button class="ghost sm" id="btn-logout">로그아웃</button></div>
+      <div class="tb-right"><span class="coins" id="tb-coins">💰 0</span><button class="ghost sm" id="btn-q">그래픽: 높음</button><button class="ghost sm" id="btn-mute">🔊</button><button class="ghost sm" id="btn-logout">로그아웃</button></div>
     </div>
     <div class="menu-col">
-      <div class="logo px">CARD ARENA</div>
+      <div class="logo px">HAPPY CARD</div>
+      <div class="logo-ko px">해 피 카 드</div>
       <div class="logo-sub">3D TCG 온라인 대전</div>
       <button class="mbtn gold" id="m-battle">⚔ 대전하기</button>
       <button class="mbtn" id="m-shop">🎁 카드팩 뽑기</button>
       <button class="mbtn" id="m-coll">📚 컬렉션 · 덱 편집</button>
+      <button class="mbtn" id="m-coupon">🎟️ 쿠폰 · 한정판 받기</button>
       <button class="mbtn" id="m-rules">📜 게임 규칙</button>
       <button class="mbtn ghost" id="m-admin">🔐 운영자</button>
     </div>
@@ -127,6 +131,7 @@
     </div>
     <div id="log-panel" class="hud-i panel hidden"></div>
     <div id="big-banner" class="px"></div>
+    <div id="hover-card" class="hidden"></div>
     <div id="over-panel" class="hud-i panel hidden"></div>
   </section>
 
@@ -162,6 +167,7 @@
         <li>부활 특성도 <b>마법 카드의 데미지</b>로 죽으면 부활할 수 없습니다.</li>
         <li>죽은 카드는 묘지로 가며, 욕망의 유자리 같은 카드로 묘지 반환구에서 무작위로 다시 꺼낼 수 있습니다.</li>
         <li>몬스터가 쓰러지면 예비 몬스터로 그 자리를 채웁니다. 빈 마법 자리는 자기 턴에 예비 마법으로 채울 수 있습니다.</li>
+        <li><b>상태이상</b>: ☠독(턴마다 피해, 1씩 감소) · 🔥화상(2턴) · ❄빙결(다음 턴 행동 불가) · 🔇봉인(특수능력 금지) · 🎯표식(받는 피해 증가) · 📣도발(이 몬스터만 노릴 수 있음) · 👁은신(공격·능력 대상 불가)</li>
       </ol>
       <h3>조작</h3>
       <p class="dim">내 몬스터 클릭 → 공격/특수능력 → 적 클릭. 마법 카드 클릭 → 사용. 우클릭(모바일은 길게 누르기)으로 카드 자세히 보기. 휠로 확대/축소. ESC로 취소.</p>
@@ -169,11 +175,12 @@
     </div>
   </div>
 
+  <div id="loading" class="modal"><div class="logo px">HAPPY CARD</div><div class="load-bar"><i></i></div><div class="dim">카드 테이블을 차리는 중…</div></div>
   <div id="toasts"></div>
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
+<script type="importmap">{ "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/jsm/" } }</script>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

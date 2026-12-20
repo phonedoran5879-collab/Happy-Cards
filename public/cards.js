@@ -55,35 +55,48 @@ export function loadImg(src) {
   return p;
 }
 
-const fill = (d, v) => d.replace('{v}', v);
+const fill = (d, v) => d.replace(/\{v\}/g, v);
 export function describe(card) {
   const M = state.META, out = [];
   if (!M || !card) return out;
   if (card.type === 'monster') {
     for (const t of card.traits || []) {
       const d = M.traits[t.kind]; if (!d) continue;
-      out.push({ h: `◆ 특성 · ${d.label}${d.novalue ? '' : ' ' + t.value + (d.unit || '')}`, d: fill(d.desc, t.value), c: '#8fd0ff' });
+      out.push({ i: d.icon, h: `${d.label}${d.novalue ? '' : ' ' + t.value + (d.unit || '')}`, d: fill(d.desc, t.value), c: '#8fd0ff', tag: '특성' });
     }
     if (card.ability) {
       const d = M.abilities[card.ability.kind];
-      if (d) out.push({ h: `✦ ${card.ability.name}`, d: fill(d.desc, card.ability.value), c: '#ffcf6b' });
+      if (d) out.push({ i: d.icon, h: card.ability.name, d: fill(d.desc, card.ability.value), c: '#ffcf6b', tag: '능력' });
     }
-    if (!out.length) out.push({ h: '일반 몬스터', d: '특성과 특수능력이 없는 몬스터', c: '#ccc' });
+    if (!out.length) out.push({ i: '•', h: '일반 몬스터', d: '특성과 특수능력이 없는 몬스터', c: '#ccc' });
   } else {
     const d = M.magics[card.effect && card.effect.kind];
-    if (d) out.push({ h: `✧ ${d.label}`, d: fill(d.desc, card.effect.value), c: '#7ff0d8' });
+    if (d) out.push({ i: d.icon, h: d.label, d: fill(d.desc, card.effect.value), c: '#7ff0d8', tag: '마법' });
   }
   return out;
 }
+export function statusList(inst) {
+  const st = inst && inst.st; if (!st) return [];
+  const M = state.META ? state.META.statuses : {};
+  const o = [];
+  if (st.poison) o.push({ k: 'poison', i: '☠️', v: st.poison, c: '#7dff6a', l: `독 ${st.poison}` });
+  if (st.burnT) o.push({ k: 'burn', i: '🔥', v: st.burn, c: '#ff9a4a', l: `화상 ${st.burn} (${st.burnT}턴)` });
+  if (st.stun) o.push({ k: 'stun', i: '❄️', v: '', c: '#9fe6ff', l: '빙결 (행동 불가)' });
+  if (st.silence) o.push({ k: 'silence', i: '🔇', v: st.silence, c: '#c9a8ff', l: `봉인 ${st.silence}턴` });
+  if (st.vuln) o.push({ k: 'vuln', i: '🎯', v: st.vuln, c: '#ff7a7a', l: `표식 +${st.vuln}` });
+  if (st.taunt || (inst.traits || []).some(t => t.kind === 'taunt')) o.push({ k: 'taunt', i: '📣', v: '', c: '#ffd34d', l: '도발' });
+  if (st.stealth) o.push({ k: 'stealth', i: '👁️', v: '', c: '#bbb', l: '은신' });
+  return o;
+}
 
-/* ---------------- 캔버스 카드 ---------------- */
+/* ---------------- 캔버스 카드 (고해상도) ---------------- */
 function rr(g, x, y, w, h, r) {
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
   g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
 }
 function shade(hex, amt) {
   const n = parseInt((hex || '#555555').slice(1), 16);
-  let r = (n >> 16) & 255, gg = (n >> 8) & 255, b = n & 255;
+  const r = (n >> 16) & 255, gg = (n >> 8) & 255, b = n & 255;
   const f = v => Math.max(0, Math.min(255, Math.round(amt >= 0 ? v + (255 - v) * amt : v * (1 + amt))));
   return `rgb(${f(r)},${f(gg)},${f(b)})`;
 }
@@ -107,9 +120,30 @@ function fitText(g, text, x, y, maxW, size, weight, col) {
   do { g.font = `${weight} ${s}px Pretendard, sans-serif`; s -= 0.5; } while (g.measureText(text).width > maxW && s > 8);
   g.fillStyle = col; g.fillText(text, x, y);
 }
+const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+function gem(g, x, y, r, c1, c2) {
+  g.save(); g.translate(x, y);
+  g.beginPath(); for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + Math.PI / 6; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath();
+  const gr = g.createLinearGradient(-r, -r, r, r); gr.addColorStop(0, c1); gr.addColorStop(0.5, c2); gr.addColorStop(1, shade(c2, -0.4));
+  g.fillStyle = gr; g.fill(); g.lineWidth = 1.2; g.strokeStyle = 'rgba(255,255,255,.8)'; g.stroke();
+  g.beginPath(); g.moveTo(-r * 0.5, -r * 0.55); g.lineTo(r * 0.15, -r * 0.7); g.lineTo(-r * 0.1, -r * 0.1); g.closePath();
+  g.fillStyle = 'rgba(255,255,255,.55)'; g.fill();
+  g.restore();
+}
+function heartPath(g, x, y, s) {
+  g.beginPath(); g.moveTo(x, y + s * 0.35);
+  g.bezierCurveTo(x, y - s * 0.05, x - s * 0.62, y - s * 0.05, x - s * 0.62, y + s * 0.38);
+  g.bezierCurveTo(x - s * 0.62, y + s * 0.68, x - s * 0.2, y + s * 0.82, x, y + s * 1.0);
+  g.bezierCurveTo(x + s * 0.2, y + s * 0.82, x + s * 0.62, y + s * 0.68, x + s * 0.62, y + s * 0.38);
+  g.bezierCurveTo(x + s * 0.62, y - s * 0.05, x, y - s * 0.05, x, y + s * 0.35); g.closePath();
+}
+function shieldPath(g, x, y, s) {
+  g.beginPath(); g.moveTo(x - s * 0.55, y); g.lineTo(x + s * 0.55, y); g.lineTo(x + s * 0.55, y + s * 0.5);
+  g.quadraticCurveTo(x + s * 0.5, y + s * 0.95, x, y + s * 1.1); g.quadraticCurveTo(x - s * 0.5, y + s * 0.95, x - s * 0.55, y + s * 0.5); g.closePath();
+}
 
 const cvCache = new Map();
-export const cardKey = (card, inst) => `${card.id}|${card.v || 0}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}` : '');
+export const cardKey = (card, inst) => `${card.id}|${card.v || 0}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}|${inst.st ? JSON.stringify(inst.st) : ''}` : '');
 export function renderCard(card, inst) {
   const k = cardKey(card, inst);
   if (cvCache.has(k)) return cvCache.get(k);
@@ -118,42 +152,59 @@ export function renderCard(card, inst) {
   if (cvCache.size > 500) cvCache.delete(cvCache.keys().next().value);
   return p;
 }
-
+const SC = 3;
 async function drawCard(card, inst) {
   await fontsReady;
   const img = await loadImg(card.image);
-  const c = document.createElement('canvas'); c.width = CW * 2; c.height = CH * 2;
-  const g = c.getContext('2d'); g.scale(2, 2);
+  const c = document.createElement('canvas'); c.width = CW * SC; c.height = CH * SC;
+  const g = c.getContext('2d'); g.scale(SC, SC);
+  g.imageSmoothingQuality = 'high';
   const R = RAR[card.rarity] || RAR.N, magic = card.type === 'magic';
 
-  // 외곽 테두리
+  // 외곽: 금속 테두리
   const bg = g.createLinearGradient(0, 0, CW, CH);
   if (card.rarity === 'LR') ['#ff5f8f', '#ffb35f', '#ffef5f', '#5fff9f', '#5fc8ff', '#9f5fff', '#ff5f8f'].forEach((s, i, a) => bg.addColorStop(i / (a.length - 1), s));
-  else { bg.addColorStop(0, R.a); bg.addColorStop(0.42, R.b); bg.addColorStop(0.58, R.a); bg.addColorStop(1, R.b); }
+  else { bg.addColorStop(0, shade(R.a, 0.35)); bg.addColorStop(0.25, R.b); bg.addColorStop(0.5, shade(R.a, 0.2)); bg.addColorStop(0.75, R.b); bg.addColorStop(1, shade(R.a, 0.1)); }
   rr(g, 0, 0, CW, CH, 13); g.fillStyle = bg; g.fill();
-  rr(g, 1.5, 1.5, CW - 3, CH - 3, 12); g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 1; g.stroke();
+  // 테두리 각인 무늬
+  g.save(); rr(g, 0, 0, CW, CH, 13); g.clip();
+  g.globalAlpha = 0.18; g.strokeStyle = '#fff'; g.lineWidth = 0.6;
+  for (let i = -CH; i < CW + CH; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i - CH * 0.6, CH); g.stroke(); }
+  g.globalAlpha = 1; g.restore();
+  rr(g, 1, 1, CW - 2, CH - 2, 12.5); g.strokeStyle = 'rgba(255,255,255,.65)'; g.lineWidth = 1; g.stroke();
+  rr(g, 5.5, 5.5, CW - 11, CH - 11, 9.5); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1.5; g.stroke();
 
   // 본체
   const body = g.createLinearGradient(0, 0, 0, CH);
-  if (magic) { body.addColorStop(0, '#173742'); body.addColorStop(1, '#08131a'); }
-  else { body.addColorStop(0, '#3a2a1e'); body.addColorStop(1, '#120c08'); }
+  if (magic) { body.addColorStop(0, '#1b4350'); body.addColorStop(0.5, '#102a35'); body.addColorStop(1, '#071319'); }
+  else { body.addColorStop(0, '#44301f'); body.addColorStop(0.5, '#2a1c12'); body.addColorStop(1, '#120c07'); }
   rr(g, 7, 7, CW - 14, CH - 14, 9); g.fillStyle = body; g.fill();
   g.save(); rr(g, 7, 7, CW - 14, CH - 14, 9); g.clip();
-  g.globalAlpha = 0.05; g.strokeStyle = '#fff'; g.lineWidth = 1;
-  for (let y = -40; y < CH; y += 5) { g.beginPath(); g.moveTo(0, y); g.lineTo(CW, y + 40); g.stroke(); }
+  // 바탕 문양
+  g.globalAlpha = 0.07; g.strokeStyle = magic ? '#7ff0d8' : '#ffcf8a'; g.lineWidth = 0.7;
+  for (let y = 0; y < CH; y += 14) for (let x = (y / 14) % 2 ? 7 : 0; x < CW; x += 14) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.stroke(); }
+  g.globalAlpha = 1;
+  const vg0 = g.createRadialGradient(CW / 2, CH / 2, 60, CW / 2, CH / 2, 220); vg0.addColorStop(0, 'rgba(0,0,0,0)'); vg0.addColorStop(1, 'rgba(0,0,0,.45)');
+  g.fillStyle = vg0; g.fillRect(0, 0, CW, CH);
   g.restore();
+  // 모서리 장식
+  for (const [x, y] of [[9, 9], [CW - 9, 9], [9, CH - 9], [CW - 9, CH - 9]]) gem(g, x, y, 4.2, shade(R.a, 0.5), R.a);
 
-  // 이름 바
-  rr(g, 12, 12, CW - 24, 25, 6); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill();
-  g.strokeStyle = R.a; g.lineWidth = 1.2; g.stroke();
-  g.beginPath(); g.arc(CW - 25, 24.5, 9, 0, Math.PI * 2); g.fillStyle = magic ? '#17a892' : '#b8352a'; g.fill();
-  g.strokeStyle = 'rgba(255,255,255,.6)'; g.stroke();
-  g.fillStyle = '#fff'; g.font = 'bold 10px Pretendard, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(magic ? '✦' : '⚔', CW - 25, 25);
+  // 이름판
+  const npg = g.createLinearGradient(0, 12, 0, 38); npg.addColorStop(0, 'rgba(255,255,255,.16)'); npg.addColorStop(0.5, 'rgba(0,0,0,.55)'); npg.addColorStop(1, 'rgba(0,0,0,.75)');
+  rr(g, 12, 12, CW - 24, 26, 7); g.fillStyle = npg; g.fill();
+  g.strokeStyle = R.a; g.lineWidth = 1.3; g.stroke();
+  rr(g, 13.5, 13.5, CW - 27, 23, 6); g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 0.8; g.stroke();
+  // 종류 문장
+  const tg = g.createRadialGradient(CW - 27, 22, 1, CW - 25, 25, 11);
+  tg.addColorStop(0, magic ? '#7ff0d8' : '#ff8a6a'); tg.addColorStop(1, magic ? '#0e6a5c' : '#7a1a10');
+  g.beginPath(); g.arc(CW - 25, 25, 10, 0, Math.PI * 2); g.fillStyle = tg; g.fill(); g.strokeStyle = 'rgba(255,240,200,.85)'; g.lineWidth = 1.2; g.stroke();
+  g.fillStyle = '#fff'; g.font = 'bold 11px Pretendard, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(magic ? '✦' : '⚔', CW - 25, 25.5);
   g.textAlign = 'left';
-  g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 3;
-  fitText(g, card.name, 19, 25.5, CW - 62, 15, '800', '#fff');
-  g.shadowBlur = 0;
+  g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 4; g.shadowOffsetY = 1;
+  fitText(g, card.name, 19, 26, CW - 64, 15, '900', '#fff8ea');
+  g.shadowBlur = 0; g.shadowOffsetY = 0;
 
   // 일러스트
   g.save(); rr(g, ART.x, ART.y, ART.w, ART.h, 6); g.clip();
@@ -163,95 +214,123 @@ async function drawCard(card, inst) {
   const cx = ART.x + ART.w / 2, cy = ART.y + ART.h / 2;
   if (img) {
     const s = Math.max(ART.w / img.width, ART.h / img.height);
-    const w = img.width * s, h = img.height * s;
-    g.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+    g.drawImage(img, cx - img.width * s / 2, cy - img.height * s / 2, img.width * s, img.height * s);
   } else {
-    const lg = g.createRadialGradient(cx, cy - 10, 5, cx, cy, 110);
-    lg.addColorStop(0, 'rgba(255,255,255,.35)'); lg.addColorStop(1, 'rgba(255,255,255,0)');
+    const lg = g.createRadialGradient(cx, cy - 10, 5, cx, cy, 120);
+    lg.addColorStop(0, 'rgba(255,255,255,.45)'); lg.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = lg; g.fillRect(ART.x, ART.y, ART.w, ART.h);
-    g.globalAlpha = 0.12; g.strokeStyle = '#fff';
-    for (let i = 0; i < 14; i++) { g.beginPath(); g.arc(cx, cy, 12 + i * 11, 0, Math.PI * 2); g.stroke(); }
-    g.globalAlpha = 1;
-    g.font = '88px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 14; g.shadowOffsetY = 6;
+    g.save(); g.translate(cx, cy); g.globalAlpha = 0.13; g.fillStyle = '#fff';
+    for (let i = 0; i < 24; i++) { g.rotate(Math.PI / 12); g.beginPath(); g.moveTo(0, 0); g.lineTo(-6, -140); g.lineTo(6, -140); g.closePath(); g.fill(); }
+    g.restore(); g.globalAlpha = 1;
+    g.font = `92px ${EMOJI}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 16; g.shadowOffsetY = 8;
     g.fillText(card.emoji || '❔', cx, cy + 6);
     g.shadowBlur = 0; g.shadowOffsetY = 0;
   }
-  const vg = g.createRadialGradient(cx, cy, 40, cx, cy, 150);
-  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.4)');
+  // 안쪽 그림자
+  const ish = g.createLinearGradient(0, ART.y, 0, ART.y + 14); ish.addColorStop(0, 'rgba(0,0,0,.45)'); ish.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = ish; g.fillRect(ART.x, ART.y, ART.w, 14);
+  const vg = g.createRadialGradient(cx, cy, 50, cx, cy, 150); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.42)');
   g.fillStyle = vg; g.fillRect(ART.x, ART.y, ART.w, ART.h);
+  // 상태이상 아이콘
+  const sts = statusList(inst);
+  let sx = ART.x + 5;
+  for (const s of sts) {
+    const label = String(s.v || ''); g.font = `800 9px Pretendard, sans-serif`;
+    const w = 20 + (label ? g.measureText(label).width + 2 : 0);
+    rr(g, sx, ART.y + 5, w, 18, 9); g.fillStyle = 'rgba(0,0,0,.72)'; g.fill(); g.strokeStyle = s.c; g.lineWidth = 1.2; g.stroke();
+    g.font = `11px ${EMOJI}`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(s.i, sx + 4, ART.y + 14.5);
+    if (label) { g.font = '900 10px Pretendard, sans-serif'; g.fillStyle = s.c; g.fillText(label, sx + 18, ART.y + 14.5); }
+    sx += w + 3;
+  }
+  if (inst && inst.st && inst.st.stun) { g.fillStyle = 'rgba(150,220,255,.22)'; g.fillRect(ART.x, ART.y, ART.w, ART.h); }
   g.restore();
-  rr(g, ART.x, ART.y, ART.w, ART.h, 6); g.strokeStyle = R.a; g.lineWidth = 2; g.stroke();
-  rr(g, ART.x + 2, ART.y + 2, ART.w - 4, ART.h - 4, 5); g.strokeStyle = 'rgba(0,0,0,.4)'; g.lineWidth = 1; g.stroke();
+  // 일러스트 이중 액자
+  rr(g, ART.x - 1.5, ART.y - 1.5, ART.w + 3, ART.h + 3, 7); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 2; g.stroke();
+  rr(g, ART.x, ART.y, ART.w, ART.h, 6);
+  const fg = g.createLinearGradient(ART.x, ART.y, ART.x + ART.w, ART.y + ART.h); fg.addColorStop(0, shade(R.a, 0.5)); fg.addColorStop(0.5, R.a); fg.addColorStop(1, shade(R.a, 0.3));
+  g.strokeStyle = fg; g.lineWidth = 2.2; g.stroke();
 
-  // 레어도 뱃지
-  g.font = 'bold 10px Pretendard, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const rw = g.measureText(card.rarity).width + 14;
-  const bx = ART.x + ART.w - rw - 5, by = ART.y + ART.h - 19;
-  rr(g, bx, by, rw, 14, 7); g.fillStyle = R.b; g.fill(); g.strokeStyle = R.a; g.lineWidth = 1.2; g.stroke();
-  g.fillStyle = R.t; g.fillText(card.rarity, bx + rw / 2, by + 7.5);
+  // 한정판 리본
+  if (card.limited) {
+    g.save(); rr(g, ART.x, ART.y, ART.w, ART.h, 6); g.clip();
+    g.translate(ART.x + ART.w - 2, ART.y + 2); g.rotate(Math.PI / 4);
+    const lg2 = g.createLinearGradient(-75, 0, 75, 0); lg2.addColorStop(0, '#ff3f7a'); lg2.addColorStop(0.5, '#ffd34d'); lg2.addColorStop(1, '#ff3f7a');
+    g.fillStyle = lg2; g.fillRect(-75, 22, 150, 15);
+    g.fillStyle = '#2a0010'; g.font = '900 9px Pretendard, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('한정판 LIMITED', 0, 30);
+    g.restore();
+  }
+  // 레어도 보석
+  g.font = '900 9px Pretendard, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const rw = Math.max(26, g.measureText(card.rarity).width + 16), bx = ART.x + ART.w - rw - 5, by = ART.y + ART.h - 19;
+  const rg = g.createLinearGradient(bx, by, bx, by + 14);
+  if (card.rarity === 'LR') { rg.addColorStop(0, '#ff8fc0'); rg.addColorStop(1, '#6a4aff'); } else { rg.addColorStop(0, shade(R.a, 0.3)); rg.addColorStop(1, R.b); }
+  rr(g, bx, by, rw, 14, 7); g.fillStyle = rg; g.fill(); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1; g.stroke();
+  g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 2; g.fillText(card.rarity, bx + rw / 2, by + 7.5); g.shadowBlur = 0;
 
   // 설명 상자
-  const tb = { x: 14, y: 198, w: CW - 28, h: magic ? 118 : 102 };
-  rr(g, tb.x, tb.y, tb.w, tb.h, 6); g.fillStyle = 'rgba(255,255,255,.07)'; g.fill();
-  g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 1; g.stroke();
+  const tb = { x: 14, y: 199, w: CW - 28, h: magic ? 117 : 101 };
+  const tbg = g.createLinearGradient(0, tb.y, 0, tb.y + tb.h); tbg.addColorStop(0, 'rgba(255,240,210,.1)'); tbg.addColorStop(1, 'rgba(255,240,210,.04)');
+  rr(g, tb.x, tb.y, tb.w, tb.h, 6); g.fillStyle = tbg; g.fill();
+  g.strokeStyle = 'rgba(255,220,160,.22)'; g.lineWidth = 1; g.stroke();
   const items = describe(card);
   g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   let fs = 10.5, layout;
-  for (; fs >= 7; fs -= 0.5) {
+  for (; fs >= 6.5; fs -= 0.5) {
     layout = []; let hgt = 0;
     for (const it of items) {
-      g.font = `800 ${fs}px Pretendard, sans-serif`; const hl = wrap(g, it.h, tb.w - 14);
-      g.font = `400 ${fs - 0.5}px Pretendard, sans-serif`; const dl = wrap(g, it.d, tb.w - 14);
-      layout.push({ it, hl, dl }); hgt += (hl.length + dl.length) * (fs + 2.5) + 4;
+      g.font = `800 ${fs}px Pretendard, sans-serif`; const hl = wrap(g, it.h, tb.w - 28);
+      g.font = `500 ${fs - 0.8}px Pretendard, sans-serif`; const dl = wrap(g, it.d, tb.w - 14);
+      layout.push({ it, hl, dl }); hgt += hl.length * (fs + 2.5) + dl.length * (fs + 1.5) + 4;
     }
-    if (card.desc) { g.font = `italic 400 ${fs - 1}px Pretendard, sans-serif`; const fl = wrap(g, card.desc, tb.w - 14); layout.flavor = fl; hgt += fl.length * (fs + 1.5) + 4; }
-    if (hgt <= tb.h - 10) break;
-    if (fs <= 7.5 && card.desc) layout.flavor = null;
+    if (card.desc) { g.font = `italic 400 ${fs - 1}px Pretendard, sans-serif`; const fl = wrap(g, card.desc, tb.w - 14); layout.flavor = fl; hgt += fl.length * (fs + 1) + 4; }
+    if (hgt <= tb.h - 9) break;
+    if (fs <= 8) { layout.flavor = null; hgt -= 0; }
   }
   let y = tb.y + 6 + fs;
   for (const { it, hl, dl } of layout) {
+    g.font = `${fs}px ${EMOJI}`; g.fillText(it.i || '', tb.x + 6, y);
     g.font = `800 ${fs}px Pretendard, sans-serif`; g.fillStyle = it.c;
-    for (const l of hl) { g.fillText(l, tb.x + 7, y); y += fs + 2.5; }
-    g.font = `400 ${fs - 0.5}px Pretendard, sans-serif`; g.fillStyle = '#e9e2d4';
-    for (const l of dl) { g.fillText(l, tb.x + 7, y); y += fs + 2.5; }
+    for (const l of hl) { g.fillText(l, tb.x + 8 + fs * 1.3, y); y += fs + 2.5; }
+    g.font = `500 ${fs - 0.8}px Pretendard, sans-serif`; g.fillStyle = '#efe6d6';
+    for (const l of dl) { g.fillText(l, tb.x + 7, y); y += fs + 1.5; }
     y += 4;
   }
   if (layout.flavor) {
-    g.font = `italic 400 ${fs - 1}px Pretendard, sans-serif`; g.fillStyle = 'rgba(230,220,200,.55)';
-    for (const l of layout.flavor) { if (y > tb.y + tb.h - 4) break; g.fillText(l, tb.x + 7, y); y += fs + 1.5; }
+    g.font = `italic 400 ${fs - 1}px Pretendard, sans-serif`; g.fillStyle = 'rgba(235,220,195,.55)';
+    for (const l of layout.flavor) { if (y > tb.y + tb.h - 3) break; g.fillText(l, tb.x + 7, y); y += fs + 1; }
   }
 
   // 하단 스탯
+  g.textAlign = 'center'; g.textBaseline = 'middle';
   if (!magic) {
-    const hp = inst ? inst.hp : card.hp, max = inst ? inst.maxHp : card.hp;
-    const atk = inst ? inst.effAtk : card.atk;
-    const bubble = (x, val, c1, c2, label, warn) => {
-      const yy = CH - 25;
-      const gr = g.createRadialGradient(x - 4, yy - 5, 2, x, yy, 17);
-      gr.addColorStop(0, c1); gr.addColorStop(1, c2);
-      g.beginPath(); g.arc(x, yy, 16, 0, Math.PI * 2); g.fillStyle = gr; g.fill();
-      g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.75)'; g.stroke();
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.font = '900 16px Pretendard, sans-serif'; g.fillStyle = warn ? '#ffe0e0' : '#fff';
-      g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 3; g.fillText(String(val), x, yy + 1); g.shadowBlur = 0;
-      g.font = '800 7px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,255,255,.85)'; g.fillText(label, x, yy + 22);
-    };
-    bubble(34, hp, '#ff7a6b', '#8f1a12', inst && hp < max ? `HP ${hp}/${max}` : 'HP', inst && hp < max);
-    bubble(CW - 34, atk, '#ffc36b', '#9a4b0c', 'ATK', false);
-    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const hp = inst ? inst.hp : card.hp, max = inst ? inst.maxHp : card.hp, atk = inst ? inst.effAtk : card.atk;
+    const hurt = inst && hp < max, buffed = inst && atk > card.atk, nerfed = inst && atk < card.atk;
+    // HP 하트
+    heartPath(g, 34, CH - 42, 30);
+    const hg = g.createRadialGradient(28, CH - 34, 2, 34, CH - 26, 22); hg.addColorStop(0, '#ff9a8a'); hg.addColorStop(0.6, '#d22b1d'); hg.addColorStop(1, '#6a0a05');
+    g.fillStyle = hg; g.fill(); g.lineWidth = 1.8; g.strokeStyle = 'rgba(255,235,220,.9)'; g.stroke();
+    g.font = '900 15px Pretendard, sans-serif'; g.fillStyle = hurt ? '#ffd0c8' : '#fff';
+    g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 3; g.fillText(String(hp), 34, CH - 25); g.shadowBlur = 0;
+    if (hurt) { g.font = '800 7.5px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,220,210,.85)'; g.fillText(`/${max}`, 34, CH - 14); }
+    // ATK 문장
+    shieldPath(g, CW - 34, CH - 42, 30);
+    const ag = g.createLinearGradient(CW - 50, CH - 42, CW - 18, CH - 10); ag.addColorStop(0, '#ffd88a'); ag.addColorStop(0.5, '#d27a12'); ag.addColorStop(1, '#6a3505');
+    g.fillStyle = ag; g.fill(); g.lineWidth = 1.8; g.strokeStyle = 'rgba(255,240,210,.9)'; g.stroke();
+    g.font = '900 15px Pretendard, sans-serif'; g.fillStyle = buffed ? '#c8ffb8' : nerfed ? '#ffc0b8' : '#fff';
+    g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 3; g.fillText(String(atk), CW - 34, CH - 24); g.shadowBlur = 0;
+    g.font = '800 6.5px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,240,220,.8)';
+    g.fillText('HP', 34, CH - 46); g.fillText('ATK', CW - 34, CH - 46);
     if (inst && inst.shield > 0) {
-      rr(g, CW / 2 - 30, CH - 36, 60, 20, 10); g.fillStyle = '#1f5f9a'; g.fill(); g.strokeStyle = '#9fd3ff'; g.stroke();
+      rr(g, CW / 2 - 30, CH - 36, 60, 20, 10); g.fillStyle = '#1f5f9a'; g.fill(); g.strokeStyle = '#9fd3ff'; g.lineWidth = 1.2; g.stroke();
       g.font = '800 11px Pretendard, sans-serif'; g.fillStyle = '#fff'; g.fillText(`🛡 ${inst.shield}`, CW / 2, CH - 25.5);
     } else {
-      g.font = '700 9px Galmuri11, Pretendard, sans-serif'; g.fillStyle = 'rgba(255,230,200,.5)'; g.fillText('MONSTER', CW / 2, CH - 25);
+      g.font = '700 8px Galmuri11, Pretendard, sans-serif'; g.fillStyle = 'rgba(255,230,200,.45)'; g.fillText('HAPPY CARD', CW / 2, CH - 26);
     }
   } else {
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.strokeStyle = 'rgba(127,240,216,.5)'; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(40, CH - 20); g.lineTo(CW - 40, CH - 20); g.stroke();
-    g.font = '700 10px Galmuri11, Pretendard, sans-serif'; g.fillStyle = '#7ff0d8'; g.fillText('✦ MAGIC CARD ✦', CW / 2, CH - 24);
+    const lg3 = g.createLinearGradient(40, 0, CW - 40, 0); lg3.addColorStop(0, 'rgba(127,240,216,0)'); lg3.addColorStop(0.5, 'rgba(127,240,216,.8)'); lg3.addColorStop(1, 'rgba(127,240,216,0)');
+    g.fillStyle = lg3; g.fillRect(40, CH - 18, CW - 80, 1);
+    g.font = '700 10px Galmuri11, Pretendard, sans-serif'; g.fillStyle = '#9ff7e4'; g.fillText('✦ MAGIC CARD ✦', CW / 2, CH - 25);
   }
   return c;
 }

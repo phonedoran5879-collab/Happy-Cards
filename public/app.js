@@ -1,4 +1,5 @@
-import { state as CS, cardEl, describe, PATTERN_NAMES, PALETTE_NAMES, AREA_NAMES, RARITY_COLOR } from './cards.js';
+import { state as CS, cardEl, describe, statusList, PATTERN_NAMES, PALETTE_NAMES, AREA_NAMES, RARITY_COLOR } from './cards.js';
+import { openDraw } from './draw.js';
 import * as B from './scene.js';
 import { sfx, muted, setMuted } from './sound.js';
 
@@ -60,10 +61,11 @@ const muteIcon = () => { $('#btn-mute').textContent = muted ? '🔇' : '🔊'; $
 /* ================= 부팅 ================= */
 async function boot() {
   B.init($('#gl'));
-  B.onPick(onBoardPick); B.onContext(h => openViewerByHit(h));
-  muteIcon();
+  B.onPick(onBoardPick); B.onContext(h => openViewerByHit(h)); B.onHover(onHoverCard);
+  muteIcon(); qIcon();
   try { CS.META = await api('/api/meta'); await loadCards(); } catch (e) { toast('서버 연결 실패: ' + e.message, true); }
   B.demo();
+  setTimeout(() => $('#loading').classList.add('gone'), 300); setTimeout(() => $('#loading').remove(), 1200);
   if (token) {
     try { await refreshMe(); connect(); show('menu'); return; } catch (e) { token = null; localStorage.removeItem('ca_token'); }
   }
@@ -85,6 +87,15 @@ $('#btn-register').onclick = () => doAuth(true);
 $('#li-pass').addEventListener('keydown', e => { if (e.key === 'Enter') doAuth(false); });
 $('#btn-logout').onclick = () => { localStorage.removeItem('ca_token'); token = null; ME = null; if (socket) socket.disconnect(); socket = null; show('login'); };
 $('#btn-mute').onclick = $('#b-mute2').onclick = () => { setMuted(!muted); muteIcon(); };
+const QN = { high: '높음', mid: '중간', low: '낮음' };
+function qIcon() { $('#btn-q').textContent = `그래픽: ${QN[B.quality]}`; }
+$('#btn-q').onclick = () => { const order = ['high', 'mid', 'low']; B.setQuality(order[(order.indexOf(B.quality) + 1) % 3]); qIcon(); toast(`그래픽 품질: ${QN[B.quality]}`); };
+$('#m-coupon').onclick = async () => {
+  const code = prompt('쿠폰 코드를 입력하세요 (한정판 카드 등)');
+  if (!code) return;
+  try { const r = await api('/api/redeem', { body: { code } }); ME = r.user; await loadCards(); updateTop(); sfx('rare'); const c = CS.CARDS.get(r.card); toast(`🎉 [${c ? c.name : '카드'}] 획득!`); if (c) openViewer(c); }
+  catch (e) { toast(e.message, true); }
+};
 
 /* ================= 메뉴 ================= */
 $('#m-battle').onclick = () => { sfx('click'); show('lobby'); };
@@ -165,6 +176,7 @@ function renderHud(v) {
   $('#b-pass').disabled = !(myTurn && !v.pending);
   $('#b-pass').style.display = v.phase === 'battle' ? '' : 'none';
   renderLog(v);
+  if (hoverHit) onHoverCard(hoverHit);
   if (v.phase === 'over' && !overShown) showOver(v);
 }
 
@@ -216,7 +228,7 @@ function renderHint(v) {
   let t = '';
   if (v.phase === 'battle' && !v.pending) {
     if (targeting) t = targeting.want === 'enemy' ? '🎯 공격할 적 몬스터를 클릭하세요 (ESC 취소)' : '🎯 대상 아군 몬스터를 클릭하세요 (ESC 취소)';
-    else if (v.turn === myIdx) t = `내 몬스터 → 공격/특수능력 · 마법 카드 → 사용 (${v.magicUsed ? '이번 턴 마법 사용함' : '마법 1회 가능'}) · 우클릭: 자세히`;
+    else if (v.turn === myIdx) t = `내 몬스터 → 공격/특수능력 · 마법 카드 → 사용 (${v.magicLeft > 0 ? `마법 ${v.magicLeft}회 가능` : '이번 턴 마법 다 씀'}) · 우클릭: 자세히`;
     else t = '상대의 턴입니다… 카드를 우클릭하면 자세히 볼 수 있어요';
   }
   $('#hint').textContent = t;
@@ -326,8 +338,8 @@ function onBoardPick(hit) {
   if (hit && hit.lever) { if (v.phase === 'draw' && hit.side === myIdx) pull(hit.lever); else if (v.phase === 'draw') toast('상대의 레버입니다'); return; }
   if (!hit || !hit.iid) { clearSel(); return; }
   if (targeting) {
-    const ok = targeting.want === 'enemy' ? (hit.side !== myIdx && hit.kind === 'm') : (hit.side === myIdx && hit.kind === 'm');
-    if (!ok) { toast('올바른 대상이 아닙니다', true); return; }
+    const ok = (targeting.want === 'enemy' ? (hit.side !== myIdx && hit.kind === 'm') : (hit.side === myIdx && hit.kind === 'm')) && targeting.slots.includes(hit.slot);
+    if (!ok) { toast(hit.side !== myIdx && targeting.want === 'enemy' ? '그 몬스터는 노릴 수 없습니다 (도발·은신)' : '올바른 대상이 아닙니다', true); return; }
     const t = targeting; clearSel();
     if (t.action === 'attack') act({ type: 'attack', from: t.from, target: hit.slot });
     else if (t.action === 'ability') act({ type: 'ability', from: t.from, target: hit.slot });
@@ -341,7 +353,10 @@ function onBoardPick(hit) {
 function startTargeting(t) {
   targeting = t;
   const side = t.want === 'enemy' ? 1 - myIdx : myIdx;
-  const list = view.sides[side].field.m.filter(Boolean).map(m => m.iid);
+  const fm = view.sides[side].field.m;
+  const slots = t.want === 'enemy' && t.action !== 'magic' ? view.sides[side].targetable : fm.map((m, i) => (m ? i : -1)).filter(i => i >= 0);
+  t.slots = slots;
+  const list = slots.map(i => fm[i] && fm[i].iid).filter(Boolean);
   if (!list.length) { toast('대상이 없습니다', true); clearSel(); return; }
   B.setTargets(list);
   const ap = $('#action-panel'); ap.innerHTML = '';
@@ -356,21 +371,22 @@ function selectOwn(hit) {
   const ap = $('#action-panel'); ap.innerHTML = ''; ap.classList.remove('hidden');
   ap.append(h('span', { class: 'ap-name' }, card.name));
   if (hit.kind === 'm') {
-    const hasEnemy = view.sides[1 - myIdx].field.m.some(Boolean);
-    ap.append(h('button', { class: 'danger', disabled: !hasEnemy, onclick: () => startTargeting({ action: 'attack', from: hit.slot, want: 'enemy' }) }, `⚔ 공격 (${inst.effAtk})`));
+    const hasEnemy = view.sides[1 - myIdx].targetable.length > 0, stun = inst.st && inst.st.stun > 0, sil = inst.st && inst.st.silence > 0;
+    if (stun) ap.append(h('span', { class: 'ap-warn' }, '❄ 빙결 — 이번 턴 행동 불가'));
+    ap.append(h('button', { class: 'danger', disabled: !hasEnemy || stun, onclick: () => startTargeting({ action: 'attack', from: hit.slot, want: 'enemy' }) }, `⚔ 공격 (${inst.effAtk})`));
     if (inst.ability) {
       const def = CS.META.abilities[inst.ability.kind];
-      ap.append(h('button', { class: 'gold', title: def.desc.replace('{v}', inst.ability.value), onclick: () => {
+      ap.append(h('button', { class: 'gold', disabled: stun || sil || (def.target === 'enemy' && !hasEnemy), title: def.desc.replace(/\{v\}/g, inst.ability.value), onclick: () => {
         if (def.target === 'none') { if (confirm(`[${inst.ability.name}] 사용? (턴이 넘어갑니다)`)) { clearSel(); act({ type: 'ability', from: hit.slot }); } }
         else startTargeting({ action: 'ability', from: hit.slot, want: def.target });
-      } }, `✦ ${inst.ability.name}`));
+      } }, sil ? `🔇 ${inst.ability.name} (봉인)` : `✦ ${inst.ability.name}`));
     }
   } else {
     const def = CS.META.magics[inst.effect.kind];
-    ap.append(h('button', { class: 'teal', disabled: view.magicUsed, onclick: () => {
+    ap.append(h('button', { class: 'teal', disabled: view.magicLeft <= 0, onclick: () => {
       if (def.target === 'none') { clearSel(); act({ type: 'magic', slot: hit.slot }); }
       else startTargeting({ action: 'magic', slot: hit.slot, want: def.target });
-    } }, view.magicUsed ? '이번 턴 마법 사용함' : '✦ 마법 사용'));
+    } }, view.magicLeft <= 0 ? '이번 턴 마법 다 씀' : `✦ ${def.icon} ${def.label} 사용`));
   }
   ap.append(h('button', { class: 'ghost sm', onclick: () => openViewer(card, inst) }, '🔍'), h('button', { class: 'ghost sm', onclick: clearSel }, '✕'));
 }
@@ -399,10 +415,32 @@ function showOver(v) {
 }
 function leaveGame() {
   socket.emit('room:leave', {}); view = null; clearSel();
-  $('#over-panel').classList.add('hidden'); $('#tray-wrap').classList.add('hidden'); $('#phase-panel').classList.add('hidden');
+  $('#over-panel').classList.add('hidden'); $('#tray-wrap').classList.add('hidden'); $('#phase-panel').classList.add('hidden'); $('#hover-card').classList.add('hidden');
   B.clearBoard(); setTimeout(() => B.demo(), 400);
   seenTray = new Set();
   show('menu'); refreshMe().catch(() => {});
+}
+
+/* ================= 호버 미리보기 ================= */
+let hoverKey = '', hoverT = null, hoverHit = null;
+function onHoverCard(hit) {
+  const hc = $('#hover-card'); hoverHit = hit;
+  clearTimeout(hoverT);
+  if (!hit || !hit.cardId || cur !== 'game') { hc.classList.add('hidden'); hoverKey = ''; return; }
+  hoverT = setTimeout(() => {
+    const card = CS.CARDS.get(hit.cardId); if (!card) return;
+    const inst = view && view.sides && view.sides[hit.side] ? findInst(hit.side, hit.kind, hit.slot) : null;
+    const mi = hit.kind === 'm' && inst && inst.cardId === hit.cardId ? inst : null;
+    const key = hit.iid + JSON.stringify(mi || {});
+    if (key !== hoverKey) {
+      hoverKey = key; hc.innerHTML = '';
+      hc.append(cardEl(card, { inst: mi, tilt: false }));
+      const sts = statusList(mi);
+      if (sts.length) hc.append(h('div', { class: 'hc-sts' }, ...sts.map(s => h('span', { style: `color:${s.c}` }, `${s.i} ${s.l}`))));
+      hc.append(h('div', { class: 'hc-side' }, hit.side === myIdx ? '내 카드' : '상대 카드'));
+    }
+    hc.classList.remove('hidden');
+  }, 120);
 }
 
 /* ================= 카드 뷰어 ================= */
@@ -444,7 +482,10 @@ function openViewer(card, inst) {
   if (card.type === 'monster') {
     info.append(h('div', { class: 'vi-stat' }, h('span', { style: 'color:#ff8a7a' }, `❤ ${inst ? `${inst.hp}/${inst.maxHp}` : card.hp}`), h('span', { style: 'color:#ffc36b' }, `⚔ ${inst ? inst.effAtk : card.atk}`), inst && inst.shield ? h('span', { style: 'color:#8fd0ff' }, `🛡 ${inst.shield}`) : ''));
   }
-  for (const d of describe(card)) info.append(h('div', { class: 'vi-ef' }, h('b', { style: `color:${d.c}` }, d.h), d.d));
+  const sts = statusList(inst);
+  if (sts.length) info.append(h('div', { class: 'vi-sts' }, ...sts.map(s => h('span', { style: `border-color:${s.c};color:${s.c}` }, `${s.i} ${s.l}`))));
+  for (const d of describe(card)) info.append(h('div', { class: 'vi-ef' }, h('b', { style: `color:${d.c}` }, `${d.i || ''} ${d.tag ? '[' + d.tag + '] ' : ''}${d.h}`), d.d));
+  if (card.limited) info.append(h('div', { class: 'vi-lim' }, `🎀 한정판${card.maxCopies ? ` — 전체 ${card.maxCopies}장 중 ${card.issued || 0}장 배포됨` : ''}`));
   if (card.type === 'monster' && card.ability) info.append(h('div', { class: 'dim small' }, '특수능력은 자기 턴에 1번 사용할 수 있으며 공격으로 취급되어 턴이 넘어갑니다.'));
   if (card.desc) info.append(h('div', { class: 'dim', style: 'font-style:italic' }, card.desc));
   if (ME && ME.collection[card.id]) info.append(h('div', { class: 'small' }, `보유: ${ME.collection[card.id]}장`));
@@ -592,8 +633,10 @@ function renderAdminLogin() {
 }
 $$('#ad-tabs button').forEach(b => b.onclick = () => { adTab = b.dataset.t; renderAdmin(); });
 function adminErr(e) { if (e.status === 403) { adminToken = null; sessionStorage.removeItem('ca_admin'); renderAdminLogin(); } toast(e.message, true); }
-function renderAdmin() {
+async function renderAdmin() {
   $$('#ad-tabs button').forEach(x => x.classList.toggle('on', x.dataset.t === adTab));
+  if (!ADM_CARDS.length || adTab !== 'edit') await adminLoad();
+  if (!adminToken) return;
   if (adTab === 'edit') renderEditor();
   else if (adTab === 'cards') renderCardList();
   else if (adTab === 'packs') renderPacks();
@@ -603,20 +646,25 @@ function renderAdmin() {
 const holoDefault = (i) => ({ on: false, pattern: i ? 'sparkle' : 'rainbow', palette: i ? 'gold' : 'rainbow', intensity: 0.7, area: i ? 'art' : 'all', custom: '', customData: null });
 function blankEd(type = 'monster') {
   return { id: null, type, name: '', rarity: 'N', emoji: '🐲', bg: '#3a4a6a', desc: '', image: '', imageData: null, removeImage: false,
-    hp: 6, atk: 2, traits: [], ability: null, effect: { kind: 'damage', value: 2 }, holo: [holoDefault(0), holoDefault(1)] };
+    hp: 6, atk: 2, traits: [], ability: null, effect: { kind: 'damage', value: 2 }, holo: [holoDefault(0), holoDefault(1)],
+    limited: false, maxCopies: 0, code: '', packIds: [], starter: false, issued: 0 };
 }
 function edFromCard(c) {
   const e = blankEd(c.type);
-  Object.assign(e, { id: c.id, name: c.name, rarity: c.rarity, emoji: c.emoji, bg: c.bg, desc: c.desc || '', image: c.image || '' });
+  Object.assign(e, { id: c.id, name: c.name, rarity: c.rarity, emoji: c.emoji, bg: c.bg, desc: c.desc || '', image: c.image || '',
+    limited: !!c.limited, maxCopies: c.maxCopies || 0, code: c.code || '', issued: c.issued || 0 });
   if (c.type === 'monster') { e.hp = c.hp; e.atk = c.atk; e.traits = c.traits.map(t => ({ ...t })); e.ability = c.ability ? { ...c.ability } : null; }
   else e.effect = { ...c.effect };
   e.holo = [0, 1].map(i => c.holo && c.holo[i] ? { on: true, ...c.holo[i], customData: null } : holoDefault(i));
+  e.packIds = PACKS.filter(p => p.pool.includes(c.id)).map(p => p.id);
+  e.starter = ADM_STARTER.includes(c.id);
   return e;
 }
-let pvN = 0;
+let pvN = 0, ADM_STARTER = [], ADM_CARDS = [];
 function edToCard(e, preview) {
   const c = { id: preview ? '__pv' : e.id, v: preview ? ++pvN : 0, type: e.type, name: e.name || '이름 없는 카드', rarity: e.rarity, emoji: e.emoji, bg: e.bg, desc: e.desc,
     image: preview ? (e.imageData || (e.removeImage ? '' : e.image)) : e.image,
+    limited: e.limited, maxCopies: +e.maxCopies || 0, code: e.code, issued: e.issued,
     holo: e.holo.filter(l => l.on).map(l => ({ pattern: l.pattern, palette: l.palette, intensity: +l.intensity, area: l.area, custom: preview ? (l.customData || l.custom) : l.custom })) };
   if (e.type === 'monster') { c.hp = +e.hp; c.atk = +e.atk; c.traits = e.traits.map(t => ({ kind: t.kind, value: +t.value })); c.ability = e.ability ? { ...e.ability, value: +e.ability.value } : null; }
   else c.effect = { kind: e.effect.kind, value: +e.effect.value };
@@ -635,103 +683,184 @@ function readImage(file, max, type) {
 }
 let pvTimer = null;
 function schedulePreview() { clearTimeout(pvTimer); pvTimer = setTimeout(renderPreview, 120); }
-function renderPreview() {
-  const pv = $('#ad-pv'); if (!pv) return;
-  pv.innerHTML = ''; pv.append(cardEl(edToCard(ed, true)));
-}
+function renderPreview() { const pv = $('#ad-pv'); if (!pv) return; pv.innerHTML = ''; pv.append(cardEl(edToCard(ed, true))); }
 const sel_ = (opts, val, on) => { const s = h('select', { onchange: e => on(e.target.value) }); for (const [k, v] of opts) s.append(h('option', { value: k, selected: k === val }, v)); return s; };
 const num = (val, on, min = 0, max = 99) => h('input', { type: 'number', value: val, min, max, oninput: e => on(e.target.value) });
 const fld = (label, el) => h('div', { class: 'fld' }, h('label', {}, label), el);
+// 효과 고르기: 아이콘 + 이름 + 설명이 보이는 큰 선택 목록
+function effectPicker(dict, val, on, allowNone) {
+  const wrap = h('div', { class: 'efp' });
+  const q = h('input', { placeholder: '🔎 효과 검색 (예: 독, 회복, 은신)', class: 'efp-q' });
+  const list = h('div', { class: 'efp-list' });
+  const draw = () => {
+    list.innerHTML = '';
+    const items = Object.entries(dict).filter(([k, d]) => !q.value || (d.label + d.desc).includes(q.value.trim()));
+    if (allowNone) list.append(h('div', { class: 'efp-it' + (!val ? ' on' : ''), onclick: () => on('') }, h('span', { class: 'efp-i' }, '∅'), h('div', {}, h('b', {}, '없음'))));
+    for (const [k, d] of items) list.append(h('div', { class: 'efp-it' + (k === val ? ' on' : ''), onclick: () => on(k) },
+      h('span', { class: 'efp-i' }, d.icon || '•'), h('div', {}, h('b', {}, d.label, d.target ? h('small', { class: 'efp-t' }, { enemy: '적 지정', ally: '아군 지정', none: '대상 없음' }[d.target]) : ''), h('div', { class: 'small dim' }, d.desc.replace(/\{v\}/g, 'N')))));
+  };
+  q.oninput = draw; draw();
+  wrap.append(q, list); return wrap;
+}
 
 function renderEditor() {
   if (!ed) ed = blankEd();
   const M = CS.META, b = $('#ad-body'); b.innerHTML = '';
   const up = () => schedulePreview();
   const form = h('div', { class: 'ad-form' });
-  form.append(h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, ed.id ? '카드 수정' : '새 카드 만들기'), ed.id ? h('button', { class: 'ghost sm', onclick: () => { ed = blankEd(); renderEditor(); } }, '+ 새 카드') : ''));
-  form.append(h('div', { class: 'fgrid' },
-    fld('종류', sel_([['monster', '몬스터 카드'], ['magic', '마법 카드']], ed.type, v => { ed.type = v; renderEditor(); })),
-    fld('이름', h('input', { value: ed.name, maxlength: 20, oninput: e => { ed.name = e.target.value; up(); } })),
-    fld('레어도', sel_(M.rarities.map(r => [r, r]), ed.rarity, v => { ed.rarity = v; up(); })),
-    fld('이모지 (그림 없을 때)', h('input', { value: ed.emoji, maxlength: 8, oninput: e => { ed.emoji = e.target.value; up(); } })),
-    fld('배경색', h('input', { type: 'color', value: ed.bg, oninput: e => { ed.bg = e.target.value; up(); } }))));
-  const file = h('input', { type: 'file', accept: 'image/*', onchange: async e => { const f = e.target.files[0]; if (!f) return; ed.imageData = await readImage(f, 900, 'image/webp'); ed.removeImage = false; up(); } });
-  form.append(fld('카드 일러스트 (사진/그림 업로드)', h('div', { class: 'row' }, file, h('button', { class: 'ghost sm', onclick: () => { ed.imageData = null; ed.removeImage = true; file.value = ''; up(); } }, '그림 제거'))));
-  form.append(fld('설명 (플레이버 텍스트)', h('textarea', { rows: 2, maxlength: 140, oninput: e => { ed.desc = e.target.value; up(); } }, ed.desc)));
+  form.append(h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, ed.id ? `✏️ 카드 수정 — ${ed.name}` : '✚ 새 카드 만들기'),
+    h('div', { class: 'grow' }), ed.id ? h('button', { class: 'ghost sm', onclick: () => { ed = blankEd(); renderEditor(); } }, '+ 새 카드') : '',
+    h('button', { class: 'ghost sm', onclick: () => { adTab = 'cards'; renderAdmin(); } }, '기존 카드 불러와 수정')));
 
+  // 1. 기본 정보
+  const s1 = h('fieldset', {}, h('legend', {}, '① 기본 정보'));
+  s1.append(h('div', { class: 'fgrid' },
+    fld('종류', sel_([['monster', '⚔ 몬스터 카드'], ['magic', '✦ 마법 카드']], ed.type, v => { ed.type = v; renderEditor(); })),
+    fld('카드 이름', h('input', { value: ed.name, maxlength: 20, placeholder: '예: 해피 드래곤', oninput: e => { ed.name = e.target.value; up(); } })),
+    fld('레어도', sel_(M.rarities.map(r => [r, r]), ed.rarity, v => { ed.rarity = v; up(); })),
+    fld('배경색', h('input', { type: 'color', value: ed.bg, oninput: e => { ed.bg = e.target.value; up(); } }))));
+  s1.append(fld('설명 (플레이버 텍스트)', h('textarea', { rows: 2, maxlength: 140, oninput: e => { ed.desc = e.target.value; up(); } }, ed.desc)));
+  form.append(s1);
+
+  // 2. 일러스트
+  const s2 = h('fieldset', {}, h('legend', {}, '② 카드 일러스트'));
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; ed.imageData = await readImage(f, 1000, 'image/webp'); ed.removeImage = false; up(); } });
+  s2.append(h('div', { class: 'row wrap' },
+    h('button', { class: 'gold', onclick: async () => {
+      const base = ed.imageData || (ed.removeImage ? '' : ed.image);
+      const r = await openDraw({ base, mode: 'art', title: `${ed.name || '새 카드'} 일러스트 그리기` });
+      if (r) { ed.imageData = r; ed.removeImage = false; up(); toast('그림을 카드에 넣었습니다'); }
+    } }, '🎨 직접 그리기'),
+    h('button', { onclick: () => file.click() }, '🖼️ 사진/그림 업로드'), file,
+    h('button', { class: 'ghost sm', onclick: () => { ed.imageData = null; ed.removeImage = true; file.value = ''; up(); } }, '그림 제거'),
+    fld('그림 없을 때 이모지', h('input', { value: ed.emoji, maxlength: 8, style: 'width:90px', oninput: e => { ed.emoji = e.target.value; up(); } }))));
+  s2.append(h('div', { class: 'small dim' }, '직접 그리기: 붓·연필(픽셀)·스프레이·빛 붓·채우기·도형·그라데이션·대칭·되돌리기 지원. 기존 그림 위에 덧그릴 수도 있어요.'));
+  form.append(s2);
+
+  // 3. 능력
+  const s3 = h('fieldset', {}, h('legend', {}, ed.type === 'monster' ? '③ 능력치 · 특성 · 특수능력' : '③ 마법 효과'));
   if (ed.type === 'monster') {
-    const fs = h('fieldset', {}, h('legend', {}, '몬스터 능력치'));
-    fs.append(h('div', { class: 'fgrid' }, fld('체력 HP', num(ed.hp, v => { ed.hp = v; up(); }, 1)), fld('공격력 ATK', num(ed.atk, v => { ed.atk = v; up(); }))));
-    fs.append(h('label', { class: 'small dim' }, '특성 (상시 발동, 최대 4개)'));
+    s3.append(h('div', { class: 'fgrid' }, fld('❤ 체력 HP', num(ed.hp, v => { ed.hp = v; up(); }, 1)), fld('⚔ 공격력 ATK', num(ed.atk, v => { ed.atk = v; up(); }))));
+    s3.append(h('div', { class: 'sub-t' }, `◆ 특성 (상시 발동) — ${ed.traits.length}/5`));
     ed.traits.forEach((t, i) => {
       const d = M.traits[t.kind];
-      fs.append(h('div', { class: 'trait-row' },
-        sel_(Object.entries(M.traits).map(([k, v]) => [k, v.label + ' — ' + v.desc.replace('{v}', 'N')]), t.kind, v => { t.kind = v; renderEditor(); }),
-        d.novalue ? '' : num(t.value, v => { t.value = v; up(); }),
+      s3.append(h('div', { class: 'trait-chip' }, h('span', { class: 'efp-i' }, d.icon), h('b', {}, d.label), h('span', { class: 'small dim grow' }, d.desc.replace(/\{v\}/g, d.novalue ? '' : t.value)),
+        d.novalue ? '' : num(t.value, v => { t.value = v; up(); renderPreview(); }),
         h('button', { class: 'ghost sm', onclick: () => { ed.traits.splice(i, 1); renderEditor(); } }, '✕')));
     });
-    if (ed.traits.length < 4) fs.append(h('button', { class: 'ghost sm', onclick: () => { ed.traits.push({ kind: 'evade', value: 20 }); renderEditor(); } }, '+ 특성 추가'));
-    fs.append(h('label', { class: 'small dim' }, '특수능력 (턴당 1회, 공격 취급)'));
-    fs.append(h('div', { class: 'trait-row' },
-      sel_([['', '없음'], ...Object.entries(M.abilities).map(([k, v]) => [k, v.label + ' — ' + v.desc.replace('{v}', 'N')])], ed.ability ? ed.ability.kind : '', v => {
-        ed.ability = v ? { kind: v, name: (ed.ability && ed.ability.name) || M.abilities[v].label, value: (ed.ability && ed.ability.value) || 2 } : null; renderEditor();
-      })));
-    if (ed.ability) fs.append(h('div', { class: 'fgrid' }, fld('능력 이름', h('input', { value: ed.ability.name, maxlength: 16, oninput: e => { ed.ability.name = e.target.value; up(); } })), fld('수치 N', num(ed.ability.value, v => { ed.ability.value = v; up(); }))));
-    form.append(fs);
+    if (ed.traits.length < 5) {
+      const box = h('div', { class: 'hidden' });
+      box.append(effectPicker(M.traits, '', k => { if (k) { ed.traits.push({ kind: k, value: M.traits[k].unit === '%' ? 25 : 1 }); renderEditor(); } }));
+      s3.append(h('button', { class: 'ghost sm', onclick: () => box.classList.toggle('hidden') }, `+ 특성 추가 (${Object.keys(M.traits).length}종)`), box);
+    }
+    s3.append(h('div', { class: 'sub-t' }, `✦ 특수능력 (자기 턴 1회, 공격 취급) — ${Object.keys(M.abilities).length}종`));
+    if (ed.ability) s3.append(h('div', { class: 'fgrid' },
+      fld('능력 이름', h('input', { value: ed.ability.name, maxlength: 16, oninput: e => { ed.ability.name = e.target.value; up(); } })),
+      fld('수치 N', num(ed.ability.value, v => { ed.ability.value = v; up(); }))));
+    s3.append(effectPicker(M.abilities, ed.ability ? ed.ability.kind : '', k => {
+      ed.ability = k ? { kind: k, name: (ed.ability && ed.ability.name && ed.ability.kind === k) ? ed.ability.name : M.abilities[k].label, value: (ed.ability && ed.ability.value) || 2 } : null; renderEditor();
+    }, true));
   } else {
-    const fs = h('fieldset', {}, h('legend', {}, '마법 효과'));
-    fs.append(h('div', { class: 'trait-row' }, sel_(Object.entries(M.magics).map(([k, v]) => [k, v.label + ' — ' + v.desc.replace('{v}', 'N')]), ed.effect.kind, v => { ed.effect.kind = v; up(); }), num(ed.effect.value, v => { ed.effect.value = v; up(); })));
-    form.append(fs);
+    s3.append(h('div', { class: 'fgrid' }, fld('수치 N', num(ed.effect.value, v => { ed.effect.value = v; up(); }))));
+    s3.append(effectPicker(M.magics, ed.effect.kind, k => { ed.effect.kind = k; renderEditor(); }));
   }
+  form.append(s3);
 
-  const hf = h('fieldset', {}, h('legend', {}, '✨ 홀로 처리 (최대 2종 중첩)'));
+  // 4. 홀로
+  const hf = h('fieldset', {}, h('legend', {}, '④ ✨ 홀로 처리 (최대 2종 중첩)'));
   ed.holo.forEach((l, i) => {
-    const row = h('div', { style: 'display:flex;flex-direction:column;gap:6px;padding:8px;background:rgba(255,255,255,.03);border-radius:4px' });
+    const row = h('div', { class: 'holo-row' });
     row.append(h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: l.on, onchange: e => { l.on = e.target.checked; renderEditor(); } }), h('b', {}, `홀로 레이어 ${i + 1}`)));
     if (l.on) {
+      const pats = h('div', { class: 'pat-grid' });
+      for (const p of M.patterns) pats.append(h('button', { class: 'pat' + (p === l.pattern ? ' on' : ''), onclick: () => { l.pattern = p; renderEditor(); } }, PATTERN_NAMES[p] || p));
+      row.append(pats);
       row.append(h('div', { class: 'fgrid' },
-        fld('무늬', sel_(M.patterns.map(p => [p, PATTERN_NAMES[p] || p]), l.pattern, v => { l.pattern = v; renderEditor(); })),
         fld('색상', sel_(M.palettes.map(p => [p, PALETTE_NAMES[p] || p]), l.palette, v => { l.palette = v; up(); })),
         fld('적용 범위', sel_(M.areas.map(a => [a, AREA_NAMES[a]]), l.area, v => { l.area = v; up(); })),
         fld(`세기 ${Math.round(l.intensity * 100)}%`, h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: l.intensity, oninput: e => { l.intensity = +e.target.value; e.target.previousSibling.textContent = `세기 ${Math.round(l.intensity * 100)}%`; up(); } }))));
-      if (l.pattern === 'custom') row.append(fld('홀로그램 모양 이미지 (밝은 부분이 빛남)', h('input', { type: 'file', accept: 'image/*', onchange: async e => { const f = e.target.files[0]; if (!f) return; l.customData = await readImage(f, 700, 'image/png'); up(); } })));
+      if (l.pattern === 'custom') {
+        const hfile = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; l.customData = await readImage(f, 700, 'image/png'); up(); } });
+        row.append(h('div', { class: 'row wrap' },
+          h('button', { class: 'gold sm', onclick: async () => { const r = await openDraw({ base: l.customData || l.custom, mode: 'mask', title: '홀로그램 모양 그리기' }); if (r) { l.customData = r; up(); } } }, '🎨 홀로 모양 직접 그리기'),
+          h('button', { class: 'sm', onclick: () => hfile.click() }, '🖼️ 모양 이미지 업로드'), hfile,
+          h('span', { class: 'small dim' }, '밝은 부분이 빛납니다')));
+      }
     }
     hf.append(row);
   });
   form.append(hf);
 
+  // 5. 출현 방식
+  const s5 = h('fieldset', {}, h('legend', {}, '⑤ 어디서 얻을 수 있나'));
+  s5.append(h('div', { class: 'row wrap' },
+    h('label', { class: 'radio' + (!ed.limited ? ' on' : '') }, h('input', { type: 'radio', name: 'lim', checked: !ed.limited, onchange: () => { ed.limited = false; renderEditor(); } }), '🎁 카드팩에서 등장'),
+    h('label', { class: 'radio' + (ed.limited ? ' on' : '') }, h('input', { type: 'radio', name: 'lim', checked: ed.limited, onchange: () => { ed.limited = true; ed.packIds = []; renderEditor(); } }), '🎀 한정판')));
+  if (!ed.limited) {
+    const pg = h('div', { class: 'pool-grid', style: 'max-height:none' });
+    if (!PACKS.length) pg.append(h('div', { class: 'dim small' }, '카드팩이 없습니다. "카드팩" 탭에서 먼저 만들어 주세요.'));
+    for (const p of PACKS) {
+      const on = ed.packIds.includes(p.id);
+      pg.append(h('div', { class: 'pool-item' + (on ? ' on' : ''), style: `border-left-color:${p.color}`, onclick: () => { ed.packIds = on ? ed.packIds.filter(x => x !== p.id) : [...ed.packIds, p.id]; renderEditor(); } },
+        h('input', { type: 'checkbox', checked: on }), `🃏 ${p.name}`, h('span', { class: 'small dim' }, ` 💰${p.price}`)));
+    }
+    s5.append(h('div', { class: 'small dim' }, '이 카드가 나올 카드팩을 고르세요 (여러 개 가능). 아무것도 안 고르면 운영자 지급으로만 얻을 수 있어요.'), pg);
+  } else {
+    s5.append(h('div', { class: 'fgrid' },
+      fld('총 발행 수량 (0 = 무제한)', num(ed.maxCopies, v => { ed.maxCopies = v; up(); }, 0, 1000000)),
+      fld('쿠폰 코드 (유저가 입력하면 1장 지급)', h('input', { value: ed.code, maxlength: 24, placeholder: '예: HAPPY2027', oninput: e => { ed.code = e.target.value.toUpperCase(); } }))));
+    s5.append(h('div', { class: 'small dim' }, `한정판은 카드팩에서 나오지 않습니다. 쿠폰 코드 또는 "유저" 탭에서 지급하세요. ${ed.id ? `현재 ${ed.issued || 0}장 배포됨.` : ''}`));
+  }
+  s5.append(h('label', { class: 'row small', style: 'margin-top:6px' }, h('input', { type: 'checkbox', checked: ed.starter, onchange: e => { ed.starter = e.target.checked; } }), '신규 가입자에게 기본 지급 (스타터)'));
+  form.append(s5);
+
   const prev = h('div', { class: 'ad-prev' },
-    h('div', { class: 'dim small', style: 'text-align:center' }, '미리보기 — 마우스를 올려 홀로 확인'),
+    h('div', { class: 'dim small', style: 'text-align:center' }, '실시간 미리보기 — 마우스를 올려 홀로 확인'),
     h('div', { class: 'pv', id: 'ad-pv' }),
     h('button', { class: 'ghost', onclick: () => openViewer(edToCard(ed, true)) }, '🔍 크게 돌려보기'),
-    h('button', { class: 'gold big', onclick: saveCard }, ed.id ? '💾 수정 저장' : '✚ 카드 생성'));
+    h('button', { class: 'gold big', onclick: saveCard }, ed.id ? '💾 수정 저장' : '✚ 카드 생성'),
+    ed.id ? h('button', { class: 'ghost sm', onclick: () => { ed = { ...edFromCard(edToCard(ed, false)), id: null, name: ed.name + ' 사본', issued: 0, code: '' }; renderEditor(); } }, '⧉ 복제해서 새 카드로') : '');
   b.append(h('div', { class: 'ad-split' }, form, prev));
   renderPreview();
+}
+async function adminLoad() {
+  try {
+    PACKS = (await api('/api/packs')).packs;
+    ADM_STARTER = (await api('/api/admin/starter')).starter;
+    ADM_CARDS = (await api('/api/admin/cards')).cards;
+  } catch (e) { adminErr(e); }
 }
 async function saveCard() {
   const card = edToCard(ed, false);
   const holoData = ed.holo.filter(l => l.on).map(l => l.customData || null);
-  if (ed.holo.some(l => l.on && l.pattern === 'custom' && !l.customData && !l.custom)) return toast('직접 업로드 홀로는 이미지를 올려주세요', true);
+  if (ed.holo.some(l => l.on && l.pattern === 'custom' && !l.customData && !l.custom)) return toast('직접 만든 홀로는 모양을 그리거나 올려주세요', true);
   try {
-    const r = await api('/api/admin/card', { body: { card, imageData: ed.imageData, removeImage: ed.removeImage, holoData } });
-    await loadCards(); ed = edFromCard(r.card); toast(`[${r.card.name}] 저장 완료`); sfx('coin'); renderEditor();
+    const r = await api('/api/admin/card', { body: { card, imageData: ed.imageData, removeImage: ed.removeImage, holoData, packIds: ed.limited ? [] : ed.packIds, starter: ed.starter } });
+    await loadCards(); await adminLoad();
+    ed = edFromCard(ADM_CARDS.find(c => c.id === r.card.id) || r.card);
+    toast(`[${r.card.name}] 저장 완료`); sfx('rare'); renderEditor();
   } catch (e) { adminErr(e); }
 }
 function renderCardList() {
   const b = $('#ad-body'); b.innerHTML = '';
   const q = h('input', { placeholder: '이름 검색', oninput: () => draw() });
+  let flt = 'all';
+  const tabs = h('div', { class: 'tabs' }, ...[['all', '전체'], ['monster', '몬스터'], ['magic', '마법'], ['limited', '한정판']].map(([k, l]) => h('button', { class: k === flt ? 'on' : '', onclick: e => { flt = k; tabs.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === e.target)); draw(); } }, l)));
   const g = h('div', { class: 'grid' });
-  b.append(h('div', { class: 'row' }, q, h('span', { class: 'dim' }, `총 ${CS.CARDS.size}종`)), g);
+  b.append(h('div', { class: 'row wrap' }, q, tabs, h('span', { class: 'dim' }, `총 ${ADM_CARDS.length}종 — 카드를 눌러 수정`)), g);
   const draw = () => {
     g.innerHTML = '';
-    [...CS.CARDS.values()].filter(c => c.name.includes(q.value.trim())).sort((a, b) => a.type.localeCompare(b.type) || RANKS[a.rarity] - RANKS[b.rarity]).forEach(c => {
-      g.append(h('div', { class: 'acard' }, cardEl(c),
-        h('div', { class: 'row' }, h('button', { class: 'sm', onclick: () => { ed = edFromCard(c); adTab = 'edit'; renderAdmin(); } }, '수정'),
-          h('button', { class: 'danger sm', onclick: async () => {
-            if (!confirm(`[${c.name}] 카드를 완전히 삭제할까요?\n모든 유저의 보유·덱·카드팩에서도 사라집니다. 되돌릴 수 없습니다.`)) return;
-            try { await api('/api/admin/card/' + c.id, { method: 'DELETE' }); await loadCards(); toast('삭제했습니다'); draw(); } catch (e) { adminErr(e); }
-          } }, '삭제'))));
-    });
+    ADM_CARDS.filter(c => c.name.includes(q.value.trim()) && (flt === 'all' || (flt === 'limited' ? c.limited : c.type === flt)))
+      .sort((a, b) => a.type.localeCompare(b.type) || RANKS[a.rarity] - RANKS[b.rarity]).forEach(c => {
+        const packs = PACKS.filter(p => p.pool.includes(c.id)).map(p => p.name);
+        g.append(h('div', { class: 'acard' }, h('div', { style: 'cursor:pointer', onclick: () => { ed = edFromCard(c); adTab = 'edit'; renderAdmin(); } }, cardEl(c)),
+          h('div', { class: 'small dim acard-info' }, c.limited ? `🎀 한정판 ${c.issued || 0}/${c.maxCopies || '∞'}${c.code ? ` · 쿠폰 ${c.code}` : ''}` : packs.length ? `🃏 ${packs.join(', ')}` : '팩 없음 (지급 전용)'),
+          h('div', { class: 'row' }, h('button', { class: 'sm', onclick: () => { ed = edFromCard(c); adTab = 'edit'; renderAdmin(); } }, '✏️ 수정'),
+            h('button', { class: 'danger sm', onclick: async () => {
+              if (!confirm(`[${c.name}] 카드를 완전히 삭제할까요?\n모든 유저의 보유·덱·카드팩에서도 사라집니다. 되돌릴 수 없습니다.`)) return;
+              try { await api('/api/admin/card/' + c.id, { method: 'DELETE' }); await loadCards(); await adminLoad(); toast('삭제했습니다'); renderCardList(); } catch (e) { adminErr(e); }
+            } }, '삭제'))));
+      });
   };
   draw();
 }
@@ -789,9 +918,10 @@ async function renderUsers() {
     };
     renderUsersRow(); tb.append(tr);
   });
-  b.append(h('div', { class: 'row', style: 'margin-bottom:10px' }, h('span', {}, '지급할 카드:'), cardSel), tb,
+  b.append(h('div', { class: 'row wrap', style: 'margin-bottom:10px' }, h('span', {}, '지급할 카드:'), cardSel,
+    h('button', { class: 'gold sm', onclick: async () => { const c = CS.CARDS.get(cardSel.value); if (!confirm(`모든 유저에게 [${c.name}] 1장씩 지급할까요?`)) return; try { const r = await api('/api/admin/give-all', { body: { cardId: cardSel.value } }); toast(`${r.given}명에게 지급했습니다`); } catch (e) { adminErr(e); } } }, '📢 전체 유저에게 지급')), tb,
     h('p', { class: 'dim small', style: 'margin-top:12px' }, '신규 가입자에게는 UR 미만 기본 카드가 1장씩 지급됩니다.'));
 }
 
-window.__ca = { get view() { return view; }, get myIdx() { return myIdx; }, B };
+window.__ca = { openDraw, get view() { return view; }, get myIdx() { return myIdx; }, B };
 boot();
