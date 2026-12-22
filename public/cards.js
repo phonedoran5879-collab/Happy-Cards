@@ -142,6 +142,44 @@ function shieldPath(g, x, y, s) {
   g.quadraticCurveTo(x + s * 0.5, y + s * 0.95, x, y + s * 1.1); g.quadraticCurveTo(x - s * 0.5, y + s * 0.95, x - s * 0.55, y + s * 0.5); g.closePath();
 }
 
+let _grain = null;
+function grainCanvas() {
+  if (_grain) return _grain;
+  const c = document.createElement('canvas'); c.width = CW; c.height = CH; const g = c.getContext('2d');
+  const id = g.createImageData(CW, CH), d = id.data;
+  for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) {
+    const i = (y * CW + x) * 4, n = Math.sin(x * 0.07 + Math.sin(y * 0.03) * 3) * 0.5 + Math.random();
+    d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = Math.max(0, n * 10);
+  }
+  g.putImageData(id, 0, 0); _grain = c; return c;
+}
+// 금속 테두리 띠 위의 덩굴 문양 (일러스트를 가리지 않음)
+function filigree(g, R, rank) {
+  const col = rank >= 4 ? 'rgba(255,235,255,.8)' : rank >= 3 ? 'rgba(255,240,190,.85)' : 'rgba(235,215,255,.75)';
+  g.save(); g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 0.7; g.lineCap = 'round';
+  const vine = (x0, y0, x1, y1) => {
+    const L = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / L, uy = (y1 - y0) / L, nx = -uy, ny = ux;
+    g.beginPath();
+    for (let d = 0; d <= L; d += 1.5) { const o = Math.sin(d * 0.35) * 1.6; g.lineTo(x0 + ux * d + nx * o, y0 + uy * d + ny * o); }
+    g.stroke();
+    for (let d = 6; d < L; d += 9) { const o = Math.sin(d * 0.35) * 1.6; g.beginPath(); g.arc(x0 + ux * d + nx * o, y0 + uy * d + ny * o, 0.8, 0, 6.283); g.fill(); }
+  };
+  const m = 3.6;
+  vine(18, m, CW - 18, m); vine(18, CH - m, CW - 18, CH - m);
+  vine(m, 18, m, CH - 18); vine(CW - m, 18, CW - m, CH - 18);
+  g.restore();
+}
+// 왕관 장식
+function crown(g, x, y, rainbow) {
+  g.save(); g.translate(x, y);
+  const gr = g.createLinearGradient(-12, -6, 12, 6);
+  if (rainbow) ['#ff7ab6', '#ffd56a', '#7affc8', '#7ab6ff', '#c87aff'].forEach((c, i, a) => gr.addColorStop(i / (a.length - 1), c));
+  else { gr.addColorStop(0, '#fff3b0'); gr.addColorStop(0.5, '#e8b54a'); gr.addColorStop(1, '#8a5a12'); }
+  g.beginPath(); g.moveTo(-12, 4); g.lineTo(-12, -4); g.lineTo(-6, 0); g.lineTo(0, -7); g.lineTo(6, 0); g.lineTo(12, -4); g.lineTo(12, 4); g.closePath();
+  g.fillStyle = gr; g.fill(); g.strokeStyle = 'rgba(60,30,0,.8)'; g.lineWidth = 0.8; g.stroke();
+  g.fillStyle = '#fff'; for (const px of [-12, 0, 12]) { g.beginPath(); g.arc(px, px ? -4 : -7, 1.3, 0, 6.283); g.fill(); }
+  g.restore();
+}
 const cvCache = new Map();
 export const cardKey = (card, inst) => `${card.id}|${card.v || 0}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}|${inst.st ? JSON.stringify(inst.st) : ''}` : '');
 export function renderCard(card, inst) {
@@ -149,7 +187,7 @@ export function renderCard(card, inst) {
   if (cvCache.has(k)) return cvCache.get(k);
   const p = drawCard(card, inst);
   cvCache.set(k, p);
-  if (cvCache.size > 500) cvCache.delete(cvCache.keys().next().value);
+  if (cvCache.size > 90) cvCache.delete(cvCache.keys().next().value); // 고해상도 캔버스라 메모리 보호
   return p;
 }
 const SC = 3;
@@ -171,6 +209,11 @@ async function drawCard(card, inst) {
   g.globalAlpha = 0.18; g.strokeStyle = '#fff'; g.lineWidth = 0.6;
   for (let i = -CH; i < CW + CH; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i - CH * 0.6, CH); g.stroke(); }
   g.globalAlpha = 1; g.restore();
+  // 금속 광택 반사 띠
+  g.save(); rr(g, 0, 0, CW, CH, 13); g.clip();
+  const sh = g.createLinearGradient(0, 0, CW, CH * 0.6);
+  sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(0.42, 'rgba(255,255,255,0)'); sh.addColorStop(0.5, 'rgba(255,255,255,.35)'); sh.addColorStop(0.58, 'rgba(255,255,255,0)'); sh.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = sh; g.fillRect(0, 0, CW, CH); g.restore();
   rr(g, 1, 1, CW - 2, CH - 2, 12.5); g.strokeStyle = 'rgba(255,255,255,.65)'; g.lineWidth = 1; g.stroke();
   rr(g, 5.5, 5.5, CW - 11, CH - 11, 9.5); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1.5; g.stroke();
 
@@ -180,6 +223,8 @@ async function drawCard(card, inst) {
   else { body.addColorStop(0, '#44301f'); body.addColorStop(0.5, '#2a1c12'); body.addColorStop(1, '#120c07'); }
   rr(g, 7, 7, CW - 14, CH - 14, 9); g.fillStyle = body; g.fill();
   g.save(); rr(g, 7, 7, CW - 14, CH - 14, 9); g.clip();
+  // 양피지 결
+  g.drawImage(grainCanvas(), 0, 0, CW, CH);
   // 바탕 문양
   g.globalAlpha = 0.07; g.strokeStyle = magic ? '#7ff0d8' : '#ffcf8a'; g.lineWidth = 0.7;
   for (let y = 0; y < CH; y += 14) for (let x = (y / 14) % 2 ? 7 : 0; x < CW; x += 14) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.stroke(); }
@@ -187,14 +232,19 @@ async function drawCard(card, inst) {
   const vg0 = g.createRadialGradient(CW / 2, CH / 2, 60, CW / 2, CH / 2, 220); vg0.addColorStop(0, 'rgba(0,0,0,0)'); vg0.addColorStop(1, 'rgba(0,0,0,.45)');
   g.fillStyle = vg0; g.fillRect(0, 0, CW, CH);
   g.restore();
-  // 모서리 장식
-  for (const [x, y] of [[9, 9], [CW - 9, 9], [9, CH - 9], [CW - 9, CH - 9]]) gem(g, x, y, 4.2, shade(R.a, 0.5), R.a);
+  // 안쪽 각인 테두리 (점선)
+  g.save(); g.setLineDash([2, 3]); rr(g, 9.5, 9.5, CW - 19, CH - 19, 8); g.strokeStyle = 'rgba(255,230,180,.22)'; g.lineWidth = 0.7; g.stroke(); g.restore();
+  // 레어도별 장식: SR 이상은 덩굴 문양, UR·LR은 왕관
+  const rank = { N: 0, R: 1, SR: 2, UR: 3, LR: 4 }[card.rarity] || 0;
+  if (rank >= 2) filigree(g, R, rank);
+  for (const [x, y] of [[9, 9], [CW - 9, 9], [9, CH - 9], [CW - 9, CH - 9]]) gem(g, x, y, rank >= 3 ? 5 : 4.2, shade(R.a, 0.5), R.a);
 
   // 이름판
   const npg = g.createLinearGradient(0, 12, 0, 38); npg.addColorStop(0, 'rgba(255,255,255,.16)'); npg.addColorStop(0.5, 'rgba(0,0,0,.55)'); npg.addColorStop(1, 'rgba(0,0,0,.75)');
   rr(g, 12, 12, CW - 24, 26, 7); g.fillStyle = npg; g.fill();
   g.strokeStyle = R.a; g.lineWidth = 1.3; g.stroke();
   rr(g, 13.5, 13.5, CW - 27, 23, 6); g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 0.8; g.stroke();
+  if (rank >= 3) crown(g, CW / 2, 7, card.rarity === 'LR');
   // 종류 문장
   const tg = g.createRadialGradient(CW - 27, 22, 1, CW - 25, 25, 11);
   tg.addColorStop(0, magic ? '#7ff0d8' : '#ff8a6a'); tg.addColorStop(1, magic ? '#0e6a5c' : '#7a1a10');
@@ -273,6 +323,9 @@ async function drawCard(card, inst) {
   const tbg = g.createLinearGradient(0, tb.y, 0, tb.y + tb.h); tbg.addColorStop(0, 'rgba(255,240,210,.1)'); tbg.addColorStop(1, 'rgba(255,240,210,.04)');
   rr(g, tb.x, tb.y, tb.w, tb.h, 6); g.fillStyle = tbg; g.fill();
   g.strokeStyle = 'rgba(255,220,160,.22)'; g.lineWidth = 1; g.stroke();
+  g.save(); rr(g, tb.x, tb.y, tb.w, tb.h, 6); g.clip();
+  const isd = g.createLinearGradient(0, tb.y, 0, tb.y + 10); isd.addColorStop(0, 'rgba(0,0,0,.35)'); isd.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = isd; g.fillRect(tb.x, tb.y, tb.w, 10);
+  g.restore();
   const items = describe(card);
   g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   let fs = 10.5, layout;

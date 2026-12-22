@@ -350,3 +350,94 @@ input,select,textarea{border-radius:7px;border:1px solid rgba(242,193,90,.3);bac
 .data-stats div{background:rgba(0,0,0,.3);padding:8px 16px;border-radius:8px;display:flex;flex-direction:column;align-items:center}
 .data-stats b{font-size:22px;color:#ffd77a}.data-stats span{font-size:12px;color:#bfb3a0}
 .steps{padding-left:22px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+
+/* ================= 그래픽 재상향 v4 ================= */
+@property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}
+/* 유리 질감 패널 + 은은한 상단 하이라이트 */
+.panel{background:
+  linear-gradient(180deg,rgba(255,235,200,.07),transparent 28%),
+  radial-gradient(120% 80% at 50% 0%,rgba(255,190,110,.09),transparent 60%),
+  linear-gradient(180deg,rgba(30,20,14,.86),rgba(10,7,5,.92));
+  backdrop-filter:blur(14px) saturate(1.2)}
+/* 움직이는 금빛 테두리 (주요 패널) */
+#phase-panel,#over-panel,.login-box,.lobby-box{border-color:transparent;background-clip:padding-box}
+#phase-panel::before,#over-panel::before,.login-box::before,.lobby-box::before{content:'';position:absolute;inset:-2px;border-radius:12px;padding:2px;width:auto;height:auto;border:none;opacity:1;
+  background:conic-gradient(from var(--ang),#f2c15a,#ff8fc0 20%,#f2c15a 40%,#7ad6ff 60%,#f2c15a 80%,#ff8fc0);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:spinAng 6s linear infinite;pointer-events:none}
+@keyframes spinAng{to{--ang:360deg}}
+
+/* 버튼: 유광 하이라이트 + 눌림 + 빛 */
+button{transition:transform .12s,filter .2s,box-shadow .25s}
+button::before{content:'';position:absolute;left:0;right:0;top:0;height:50%;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,.04));pointer-events:none}
+button:hover:not(:disabled){box-shadow:inset 0 1px 0 rgba(255,240,200,.35),0 0 0 1px #160c04,0 0 18px rgba(255,200,100,.35),0 6px 16px rgba(0,0,0,.45)}
+button.gold:hover:not(:disabled){box-shadow:0 0 0 1px #3a2204,0 0 26px rgba(255,205,90,.7),0 8px 20px rgba(0,0,0,.45)}
+button:active:not(:disabled){transform:translateY(2px) scale(.98)}
+.mbtn{backdrop-filter:blur(6px)}
+.mbtn:not(.gold){background:linear-gradient(180deg,rgba(120,78,38,.92),rgba(70,44,20,.92) 55%,rgba(50,30,12,.92))}
+
+/* 로고: 빛이 지나가는 금박 */
+.logo{position:relative;background-size:200% 100%;background-image:linear-gradient(100deg,#c8650a 0%,#f2a93a 20%,#ffe08a 35%,#fffbe8 42%,#ffe08a 50%,#f2a93a 65%,#c8650a 100%);animation:logoSheen 5s ease-in-out infinite}
+@keyframes logoSheen{0%,100%{background-position:100% 0}50%{background-position:0% 0}}
+
+/* 메뉴 배경 반짝이 */
+#sparkles{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:0}
+#sparkles i{position:absolute;bottom:-10px;width:var(--s);height:var(--s);border-radius:50%;background:radial-gradient(circle,#fff6d8 0%,rgba(255,200,120,.6) 35%,transparent 70%);opacity:0;animation:rise var(--d) linear var(--dl) infinite;filter:blur(.3px)}
+@keyframes rise{0%{transform:translate(0,0);opacity:0}10%{opacity:.9}80%{opacity:.6}100%{transform:translate(var(--dx),-105vh);opacity:0}}
+.hud-on #sparkles{display:none}
+
+/* HUD 점수: 회전하는 보석 */
+.pip{border-radius:3px;transform:rotate(45deg) scale(.82);position:relative;overflow:hidden}
+.pip.on{animation:gemPop .5s cubic-bezier(.2,1.6,.4,1)}
+.pip.on::after{content:'';position:absolute;inset:-50%;background:linear-gradient(115deg,transparent 40%,rgba(255,255,255,.9) 50%,transparent 60%);animation:gemShine 2.8s ease-in-out infinite}
+@keyframes gemPop{from{transform:rotate(45deg) scale(1.8);filter:brightness(2.5)}}
+@keyframes gemShine{0%,60%{transform:translateX(-60%)}100%{transform:translateX(60%)}}
+.pbox{position:relative;overflow:hidden}
+.pbox::after{content:'';position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,230,180,.07) 45%,transparent 60%);pointer-events:none}
+.pbox.turn::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,#fff3b0,#f2b93a);box-shadow:0 0 12px #ffcc44}
+
+/* 큰 배너: 금박 글자 + 빛줄기 */
+#big-banner{background:linear-gradient(90deg,transparent,rgba(20,10,4,.82) 25%,rgba(20,10,4,.82) 75%,transparent);
+  color:transparent;-webkit-background-clip:padding-box}
+#big-banner.go{animation:banner 1.6s cubic-bezier(.2,.8,.3,1)}
+#big-banner span{background:linear-gradient(180deg,#fffbe8,#ffe08a 40%,#f2a93a 70%,#c8650a);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 #3a1d05) drop-shadow(0 0 24px rgba(255,180,60,.8))}
+#big-banner::after{content:'';position:absolute;left:0;right:0;top:50%;height:2px;background:linear-gradient(90deg,transparent,#ffe08a,transparent);box-shadow:0 0 20px #ffb84a}
+
+/* 트레이 카드 */
+.tcard .cardv .face.front{transition:box-shadow .25s}
+.tcard:hover .cardv .face.front{box-shadow:0 0 0 2px rgba(255,220,140,.7),0 10px 24px rgba(0,0,0,.6),0 0 20px rgba(255,200,100,.4)}
+#tray{-webkit-box-reflect:below 2px linear-gradient(transparent 70%,rgba(255,255,255,.12))}
+
+/* 카드 뷰어: 회전하는 후광 + 바닥 반사 */
+#viewer::before{content:'';position:fixed;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax 0 0 -80vmax;
+  background:repeating-conic-gradient(from 0deg,rgba(255,210,130,.07) 0 6deg,transparent 6deg 18deg);animation:spin 40s linear infinite;pointer-events:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.v-spin{-webkit-box-reflect:below 14px linear-gradient(transparent 72%,rgba(255,255,255,.16))}
+
+/* 카드팩 개봉 연출 */
+#opening{overflow:hidden}
+#opening::before{content:'';position:absolute;left:50%;top:50%;width:200vmax;height:200vmax;margin:-100vmax 0 0 -100vmax;
+  background:repeating-conic-gradient(from 0deg,rgba(255,210,120,.1) 0 5deg,transparent 5deg 15deg);animation:spin 30s linear infinite;pointer-events:none;
+  -webkit-mask:radial-gradient(circle,#000 0,transparent 55%);mask:radial-gradient(circle,#000 0,transparent 55%)}
+#opening > *{position:relative;z-index:1}
+.pack.big{box-shadow:0 0 60px rgba(255,200,100,.45),0 20px 50px rgba(0,0,0,.7),inset 0 0 0 3px rgba(255,255,255,.3)}
+.burst-p{position:fixed;width:var(--s);height:var(--s);border-radius:50%;pointer-events:none;z-index:300;background:var(--c);box-shadow:0 0 10px var(--c);animation:burstP var(--d) cubic-bezier(.15,.7,.3,1) forwards}
+.burst-p.sq{border-radius:2px}
+@keyframes burstP{to{transform:translate(var(--x),var(--y)) rotate(var(--r));opacity:0}}
+.open-card{position:relative}
+.open-card .beam{position:absolute;left:50%;bottom:20%;width:140%;height:240%;transform:translateX(-50%);pointer-events:none;z-index:-1;opacity:0;
+  background:linear-gradient(0deg,var(--bc),transparent 80%);filter:blur(10px);-webkit-mask:radial-gradient(ellipse 50% 100% at 50% 100%,#000 40%,transparent 70%);mask:radial-gradient(ellipse 50% 100% at 50% 100%,#000 40%,transparent 70%)}
+.open-card.rare-SR .beam,.open-card.rare-UR .beam,.open-card.rare-LR .beam{animation:beam 1.4s ease-out forwards}
+@keyframes beam{0%{opacity:0;transform:translateX(-50%) scaleY(.2)}25%{opacity:1}100%{opacity:.55;transform:translateX(-50%) scaleY(1)}}
+.open-card.rare-LR .cardv{animation:lrPulse 2s ease-in-out infinite}
+@keyframes lrPulse{50%{filter:brightness(1.15) saturate(1.2)}}
+
+/* 토스트 */
+.toast{background:linear-gradient(180deg,rgba(40,26,14,.92),rgba(18,12,7,.95));backdrop-filter:blur(10px);border:1px solid rgba(242,193,90,.6);border-radius:10px;box-shadow:0 0 0 3px rgba(40,25,10,.7),0 10px 30px rgba(0,0,0,.6),0 0 20px rgba(242,193,90,.2);animation:toastIn .35s cubic-bezier(.2,1.4,.4,1)}
+@keyframes toastIn{from{opacity:0;transform:translateY(-14px) scale(.9)}}
+
+/* 그리드 카드 호버 */
+.gcard .cardv{transition:transform .3s,filter .3s}
+.gcard:hover .cardv{filter:drop-shadow(0 12px 20px rgba(0,0,0,.6)) drop-shadow(0 0 14px rgba(255,200,110,.35))}
+
+::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#c99a3a,#6a4418);border-radius:6px}
+#viewer{z-index:150}#rules{z-index:160}

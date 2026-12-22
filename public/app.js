@@ -53,13 +53,31 @@ function updateTop() {
 }
 function show(name) {
   cur = name;
+  document.body.classList.toggle('hud-on', name === 'game');
   $$('.screen').forEach(s => s.classList.toggle('on', s.id === 'scr-' + name));
   B.setMode(name === 'game' ? 'game' : 'menu');
 }
 const muteIcon = () => { $('#btn-mute').textContent = muted ? '🔇' : '🔊'; $('#b-mute2').textContent = muted ? '🔇' : '🔊'; };
 
 /* ================= 부팅 ================= */
+function makeSparkles() {
+  const box = h('div', { id: 'sparkles' });
+  for (let i = 0; i < 46; i++) {
+    const s = 2 + Math.random() * 5;
+    box.append(h('i', { style: `left:${Math.random() * 100}%;--s:${s}px;--d:${9 + Math.random() * 12}s;--dl:${-Math.random() * 20}s;--dx:${(Math.random() - 0.5) * 120}px` }));
+  }
+  document.body.insertBefore(box, document.getElementById('ui'));
+}
+// 화면 위 입자 폭발 (팩 개봉 · 레어 카드)
+function confetti(x, y, colors, n = 60, power = 1) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, d = (120 + Math.random() * 380) * power;
+    const p = h('i', { class: 'burst-p' + (Math.random() < 0.4 ? ' sq' : ''), style: `left:${x}px;top:${y}px;--s:${3 + Math.random() * 7}px;--c:${colors[i % colors.length]};--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d + 120 * power}px;--r:${Math.random() * 720}deg;--d:${0.8 + Math.random() * 0.9}s` });
+    document.body.append(p); setTimeout(() => p.remove(), 1900);
+  }
+}
 async function boot() {
+  makeSparkles();
   B.init($('#gl'));
   B.onPick(onBoardPick); B.onContext(h => openViewerByHit(h)); B.onHover(onHoverCard);
   muteIcon(); qIcon();
@@ -141,7 +159,7 @@ function onState(v, fx) {
   chain = chain.then(() => B.playFx(fx || [], myIdx)).then(() => { B.sync(v, myIdx); renderHud(v); }).catch(e => console.error(e));
 }
 function banner(text) {
-  const b = $('#big-banner'); b.textContent = text; b.classList.remove('go'); void b.offsetWidth; b.classList.add('go');
+  const b = $('#big-banner'); b.innerHTML = ''; b.append(h('span', {}, text)); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go');
 }
 const PHASE_BANNER = { rps: '가위바위보!', draw: '카드 소환!', place: '카드 배치', battle: '⚔ 배틀 시작!' };
 const RPS_E = { r: '✊', p: '🖐️', s: '✌️' };
@@ -541,6 +559,7 @@ async function openPack(p) {
     if (torn) return;              // 팩을 여러 번 눌러도 한 번만 개봉
     torn = true; pk.onclick = null;
     sfx('flip'); pk.classList.remove('shake'); pk.classList.add('tear');
+    { const r = pk.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top + r.height / 2, ['#ffe08a', '#fff', p.color, '#ff8fc0', '#7ad6ff'], 90, 1.2); }
     setTimeout(() => {
       if (session !== packSession) return;
       ov.innerHTML = '';
@@ -548,11 +567,15 @@ async function openPack(p) {
       const RANK = { N: 0, R: 1, SR: 2, UR: 3, LR: 4 };
       const ws = res.cards.map((id, i) => {
         const c = CS.CARDS.get(id);
-        const w = h('div', { class: 'open-card flipped', style: `animation-delay:${i * 110}ms` }, cardEl(c, { back: true }));
+        const BC = { SR: '#c77dff', UR: '#ffd75e', LR: '#ff6fa5' }[c.rarity] || '#fff';
+        const w = h('div', { class: 'open-card flipped', style: `animation-delay:${i * 110}ms;--bc:${BC}` }, h('div', { class: 'beam' }), cardEl(c, { back: true }));
         w.onclick = () => {
           if (w.classList.contains('flipped')) {
             w.classList.remove('flipped');
-            if (RANK[c.rarity] >= 2) { sfx('rare'); w.classList.add('rare-' + c.rarity); } else sfx('flip');
+            if (RANK[c.rarity] >= 2) {
+              sfx('rare'); w.classList.add('rare-' + c.rarity);
+              const r = w.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top + r.height / 2, c.rarity === 'LR' ? ['#ff7ab6', '#ffd56a', '#7affc8', '#7ab6ff', '#c87aff'] : [BC, '#fff', '#ffe08a'], c.rarity === 'SR' ? 40 : 80, c.rarity === 'SR' ? 0.6 : 1);
+            } else sfx('flip');
           } else openViewer(c);
         };
         row.append(w); return w;
