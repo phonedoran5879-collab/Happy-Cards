@@ -523,17 +523,27 @@ function showPool(p) {
   });
   ov.append(h('h2', { class: 'px' }, p.name + ' 구성'), g, h('button', { class: 'gold', onclick: () => ov.classList.add('hidden') }, '닫기'));
 }
+let packBusy = false, packSession = 0;
 async function openPack(p) {
+  if (packBusy) return;            // 개봉 버튼 연타로 두 번 구매되는 것 방지
+  packBusy = true;
   let res;
-  try { res = await api(`/api/packs/${p.id}/open`, { body: {} }); } catch (e) { toast(e.message, true); return; }
+  try { res = await api(`/api/packs/${p.id}/open`, { body: {} }); }
+  catch (e) { toast(e.message, true); packBusy = false; return; }
+  packBusy = false;
   ME = res.user; updateTop(); sfx('coin');
+  const session = ++packSession;   // 이전 개봉 연출이 새 화면에 끼어들지 않게
   const ov = $('#opening'); ov.innerHTML = ''; ov.classList.remove('hidden');
   const pk = packEl(p, true); pk.append(h('div', { class: 'pack-tip' }, '눌러서 개봉!'));
   ov.append(pk);
+  let torn = false;
   pk.onclick = () => {
+    if (torn) return;              // 팩을 여러 번 눌러도 한 번만 개봉
+    torn = true; pk.onclick = null;
     sfx('flip'); pk.classList.remove('shake'); pk.classList.add('tear');
     setTimeout(() => {
-      pk.remove();
+      if (session !== packSession) return;
+      ov.innerHTML = '';
       const row = h('div', { class: 'open-row' });
       const RANK = { N: 0, R: 1, SR: 2, UR: 3, LR: 4 };
       const ws = res.cards.map((id, i) => {
@@ -547,11 +557,12 @@ async function openPack(p) {
         };
         row.append(w); return w;
       });
-      ov.append(h('div', { class: 'dim' }, '카드를 눌러 뒤집으세요'), row,
+      const again = h('button', { class: 'teal', onclick: () => { again.disabled = true; openPack(p); } }, `한 팩 더 💰${p.price}`);
+      ov.append(h('div', { class: 'dim' }, `카드를 눌러 뒤집으세요 · ${res.cards.length}장`), row,
         h('div', { class: 'open-btns' },
           h('button', { onclick: () => ws.forEach((w, i) => setTimeout(() => w.classList.contains('flipped') && w.click(), i * 160)) }, '모두 뒤집기'),
           h('button', { class: 'gold', onclick: () => { ov.classList.add('hidden'); } }, '확인'),
-          h('button', { class: 'teal', onclick: () => { ov.classList.add('hidden'); openPack(p); } }, `한 팩 더 💰${p.price}`)));
+          again));
     }, 560);
   };
 }
