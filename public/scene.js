@@ -1,9 +1,11 @@
-// 3D 배틀 필드 — 복셀 방 + 홀로 카드 셰이더 + 블룸/먼지/빛줄기 후처리
+// 3D 배틀 필드 — 고급 카드 테이블 (래커 원목 · 벨벳 플레이매트 · 금 테두리 · 크리스탈 소환 오브)
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { state as CS, renderCard, cardKey, getMask, palCanvas } from './cards.js';
 import { sfx } from './sound.js';
 
@@ -13,97 +15,131 @@ const tweens = [], particles = [], flickers = [], sways = [];
 const cardMeshes = new Map();
 const shaderMats = new Set();
 const levers = [], slotHits = [];
-const lampMats = { 1: [], [-1]: [] }, lampLights = {};
+const turnStrips = { 1: [], [-1]: [] }, lampLights = {};
 const labels = {}, stacks = {};
 const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
 let mouse = { x: 0, y: 0 }, hovered = null, sun;
 const handlers = { pick: null, context: null, hover: null };
 let targets = new Set(), selectedIid = null;
-let camT = 0, camBlend = 0, zoom = 1, dust;
-const GAME_CAM = new THREE.Vector3(0, 7.9, 7.0);
+let camT = 0, camBlend = 0, zoom = 1, dust, emblem;
+const GAME_CAM = new THREE.Vector3(0, 6.3, 5.4);
+const FLOOR_Y = -2.8;
+const UI_FONT = 'Pretendard, "Apple SD Gothic Neo", sans-serif';
 
-/* ---------------- 픽셀 텍스처 ---------------- */
+/* ---------------- 부드러운 캔버스 텍스처 ---------------- */
 function rnd(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-function hex2(h, amt) { const n = parseInt(h.slice(1), 16); const f = v => Math.max(0, Math.min(255, Math.round(v * (1 + amt)))); return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`; }
-function ptex(draw, seed = 1, repeat = null, size = 16) {
-  const c = document.createElement('canvas'); c.width = c.height = size;
-  const g = c.getContext('2d'); draw(g, rnd(seed), size);
+function canvasTex(w, h, draw, { srgb = true, repeat = null } = {}) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c);
-  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapLinearFilter;
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
   return t;
 }
-const px = (g, x, y, c) => { g.fillStyle = c; g.fillRect(x, y, 1, 1); };
-const noiseT = (base, v, seed, rep) => ptex((g, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(g, x, y, hex2(base, (r() - 0.5) * v)); }, seed, rep);
-const woolT = (base, seed) => ptex((g, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { let a = (r() - 0.5) * 0.12; if ((x + y * 3) % 7 === 0) a -= 0.1; if ((x * 5 + y) % 11 === 0) a += 0.08; px(g, x, y, hex2(base, a)); } }, seed);
-const planksT = (base, seed, rep) => ptex((g, r) => {
-  for (let row = 0; row < 4; row++) {
-    const tone = (r() - 0.5) * 0.14, seam = Math.floor(r() * 16);
-    for (let y = row * 4; y < row * 4 + 4; y++) for (let x = 0; x < 16; x++) {
-      let a = tone + (r() - 0.5) * 0.08 + (y % 4 === 0 ? 0.08 : 0);
-      if (y % 4 === 3) a -= 0.34;
-      if (x === seam || x === (seam + 8) % 16) a -= 0.24;
-      if (r() < 0.04) a -= 0.15;
-      px(g, x, y, hex2(base, a));
+function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+// 원목 결
+function woodTex(base, dark, seed, w = 1024, h = 1024) {
+  return canvasTex(w, h, (g) => {
+    const r = rnd(seed);
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) {
+      const y0 = r() * h, amp = 4 + r() * 14, f = 0.002 + r() * 0.006, ph = r() * 6;
+      g.strokeStyle = `rgba(${dark},${0.05 + r() * 0.12})`; g.lineWidth = 0.6 + r() * 2.2;
+      g.beginPath(); for (let x = 0; x <= w; x += 8) g.lineTo(x, y0 + Math.sin(x * f + ph) * amp + Math.sin(x * f * 3.7) * amp * 0.25); g.stroke();
     }
-  }
-}, seed, rep);
-const logT = (base, seed) => ptex((g, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { let a = (r() - 0.5) * 0.15; if (x % 4 === 0 || (x + y * 7) % 13 === 0) a -= 0.3; px(g, x, y, hex2(base, a)); } }, seed);
-const parquetT = rep => ptex((g, r) => {
-  for (let q = 0; q < 4; q++) {
-    const ox = (q % 2) * 8, oy = Math.floor(q / 2) * 8, horiz = (q === 0 || q === 3);
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-      const k = horiz ? y : x; let a = (r() - 0.5) * 0.1;
-      if (k % 2 === 1) a -= 0.12; if (k === 7) a -= 0.3; if (k === 0) a += 0.08;
-      px(g, ox + x, oy + y, hex2('#c9a646', a));
+    for (let i = 0; i < 6; i++) { // 옹이
+      const x = r() * w, y = r() * h, rx = 10 + r() * 24;
+      for (let k = 0; k < 6; k++) { g.strokeStyle = `rgba(${dark},.12)`; g.beginPath(); g.ellipse(x, y, rx + k * 6, (rx + k * 6) * 0.35, 0, 0, 6.283); g.stroke(); }
     }
-  }
-}, 7, rep);
-const lampT = on => ptex((g, r) => {
-  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-    const edge = x % 5 === 0 || y % 5 === 0;
-    if (on && !edge && ((x % 5 === 2 && y % 5 === 2) || r() < 0.1)) { px(g, x, y, '#fffbe0'); continue; }
-    px(g, x, y, hex2(on ? (edge ? '#a8742e' : '#f7c56f') : (edge ? '#3a2412' : '#6e4020'), (r() - 0.5) * 0.18));
-  }
-}, on ? 11 : 12);
-const frameInT = () => ptex((g, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(g, x, y, hex2('#6e4a2c', (r() - 0.5) * 0.22 + ((x * 3 + y) % 5 === 0 ? -0.1 : 0))); }, 21);
-const cobbleT = () => ptex((g, r) => {
-  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-    const cell = (Math.floor((x + (Math.floor(y / 4) % 2) * 2) / 4) * 7 + Math.floor(y / 4) * 13) % 5;
-    let a = (r() - 0.5) * 0.22 + cell * 0.05; if ((x + (Math.floor(y / 4) % 2) * 2) % 4 === 0 || y % 4 === 0) a -= 0.38;
-    px(g, x, y, hex2('#7c7c7c', a));
-  }
-}, 31);
-const stoneBrickT = () => ptex((g, r) => {
-  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-    const off = Math.floor(y / 8) % 2 ? 8 : 0; let a = (r() - 0.5) * 0.15;
-    if (y % 8 === 7 || (x + off) % 16 === 0 || (x + off) % 16 === 15) a -= 0.35; if (y % 8 === 0) a += 0.1;
-    px(g, x, y, hex2('#7a7a7e', a));
-  }
-}, 32);
-const chestT = (top) => ptex((g, r) => {
-  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-    let c = hex2('#a8692a', (r() - 0.5) * 0.14 - (y % 4 === 3 ? 0.16 : 0));
-    if (x === 0 || x === 15 || y === 0 || y === 15) c = hex2('#5a3510', (r() - 0.5) * 0.1);
-    if (!top && (y === 5 || y === 6)) c = hex2('#3b230c', (r() - 0.5) * 0.1);
-    px(g, x, y, c);
-  }
-}, top ? 41 : 42);
-
-function bannerTex(text, col, emblem) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 512;
-  const g = c.getContext('2d');
-  const gr = g.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, col); gr.addColorStop(1, hex2(col, -0.35));
-  g.fillStyle = gr; g.fillRect(0, 0, 256, 512);
-  for (let i = 0; i < 1600; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.12})`; g.fillRect(Math.random() * 256, Math.random() * 512, 4, 4); }
-  g.strokeStyle = '#e8b54a'; g.lineWidth = 8; g.strokeRect(14, 14, 228, 484);
-  g.fillStyle = '#e8b54a'; for (let i = 0; i < 8; i++) { g.beginPath(); g.moveTo(i * 32, 512); g.lineTo(i * 32 + 16, 480); g.lineTo(i * 32 + 32, 512); g.fill(); }
-  g.font = '120px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(emblem, 128, 150);
-  g.font = 'bold 50px Galmuri11, Pretendard, sans-serif'; g.fillStyle = '#ffe7a8'; g.shadowColor = '#000'; g.shadowBlur = 8;
-  [...text].forEach((ch, i) => g.fillText(ch, 128, 280 + i * 54));
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    const v = g.createLinearGradient(0, 0, 0, h); v.addColorStop(0, 'rgba(255,255,255,.04)'); v.addColorStop(1, 'rgba(0,0,0,.08)'); g.fillStyle = v; g.fillRect(0, 0, w, h);
+  });
+}
+function floorTex() {
+  return canvasTex(2048, 2048, (g, w, h) => {
+    const r = rnd(77);
+    g.fillStyle = '#1a1412'; g.fillRect(0, 0, w, h);
+    // 대리석 결
+    for (let i = 0; i < 90; i++) {
+      let x = r() * w, y = r() * h; g.strokeStyle = `rgba(${r() < 0.5 ? '210,180,140' : '255,255,255'},${0.02 + r() * 0.05})`; g.lineWidth = 0.5 + r() * 2.5;
+      g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 30; k++) { x += (r() - 0.4) * 60; y += (r() - 0.5) * 60; g.lineTo(x, y); } g.stroke();
+    }
+    // 원형 문양
+    g.translate(w / 2, h / 2);
+    for (let k = 0; k < 4; k++) { g.strokeStyle = `rgba(217,164,65,${0.25 - k * 0.04})`; g.lineWidth = k ? 3 : 8; g.beginPath(); g.arc(0, 0, 640 + k * 70, 0, 6.283); g.stroke(); }
+    for (let i = 0; i < 48; i++) { g.rotate(6.283 / 48); g.fillStyle = 'rgba(217,164,65,.12)'; g.beginPath(); g.moveTo(0, -660); g.lineTo(14, -830); g.lineTo(-14, -830); g.fill(); }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const vg = g.createRadialGradient(w / 2, h / 2, 200, w / 2, h / 2, w * 0.7); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.85)');
+    g.fillStyle = vg; g.fillRect(0, 0, w, h);
+  });
+}
+// 플레이매트 (벨벳 + 인쇄된 구역)
+const MAT_W = 9.2, MAT_D = 11.4, MS = 200; // 1유닛 = 200px
+function matTex() {
+  return canvasTex(MAT_W * MS, MAT_D * MS, (g, w, h) => {
+    const P = (x, z) => [(x + MAT_W / 2) * MS, (z + MAT_D / 2) * MS];
+    // 바탕: 내 쪽은 청록 벨벳, 상대 쪽은 와인 벨벳
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#3a1024'); bg.addColorStop(0.46, '#22101e'); bg.addColorStop(0.54, '#0c1d26'); bg.addColorStop(1, '#0c2f3a');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    // 벨벳 미세 결
+    const r = rnd(9), id = g.getImageData(0, 0, w, h), d = id.data;
+    for (let i = 0; i < d.length; i += 4) { const n = (r() - 0.5) * 14; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+    g.putImageData(id, 0, 0);
+    // 은은한 중앙 광택
+    for (const zc of [-2.4, 2.4]) { const [cx, cy] = P(0, zc); const gl = g.createRadialGradient(cx, cy, 20, cx, cy, 900); gl.addColorStop(0, 'rgba(255,255,255,.07)'); gl.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gl; g.fillRect(0, 0, w, h); }
+    // 다이아 문양 (아주 옅게)
+    g.strokeStyle = 'rgba(255,220,160,.035)'; g.lineWidth = 2;
+    for (let x = -h; x < w + h; x += 90) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + h, h); g.stroke(); g.beginPath(); g.moveTo(x, h); g.lineTo(x + h, 0); g.stroke(); }
+    const gold = (a = 1) => `rgba(232,186,90,${a})`;
+    // 가장자리 이중 테두리
+    g.strokeStyle = gold(0.55); g.lineWidth = 6; rr(g, 40, 40, w - 80, h - 80, 60); g.stroke();
+    g.strokeStyle = gold(0.25); g.lineWidth = 2; rr(g, 64, 64, w - 128, h - 128, 44); g.stroke();
+    // 중앙선 + 문장
+    const [, cy] = P(0, 0);
+    const lg = g.createLinearGradient(0, 0, w, 0); lg.addColorStop(0, gold(0)); lg.addColorStop(0.2, gold(0.7)); lg.addColorStop(0.8, gold(0.7)); lg.addColorStop(1, gold(0));
+    g.fillStyle = lg; g.fillRect(60, cy - 3, w - 120, 6);
+    g.fillStyle = gold(0.35); g.fillRect(60, cy - 16, w - 120, 2); g.fillRect(60, cy + 14, w - 120, 2);
+    // 구역 그리기
+    const zone = (x, z, label, kind) => {
+      const [cx, cz] = P(x, z), zw = 0.92 * MS, zh = 1.2 * MS;
+      g.save();
+      const zg = g.createLinearGradient(0, cz - zh / 2, 0, cz + zh / 2); zg.addColorStop(0, 'rgba(0,0,0,.42)'); zg.addColorStop(1, 'rgba(0,0,0,.25)');
+      rr(g, cx - zw / 2, cz - zh / 2, zw, zh, 22); g.fillStyle = zg; g.fill();
+      g.setLineDash(kind === 'pile' ? [14, 10] : []); g.strokeStyle = gold(kind === 'pile' ? 0.45 : 0.3); g.lineWidth = 3; g.stroke(); g.setLineDash([]);
+      g.font = `800 26px ${UI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = gold(0.55);
+      g.fillText(label, cx, cz + zh / 2 + 26);
+      if (kind === 'pile') { g.font = `64px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`; g.globalAlpha = 0.22; g.fillText(label === '묘지' ? '⚰️' : '🂠', cx, cz); g.globalAlpha = 1; }
+      g.restore();
+    };
+    for (const sgn of [1, -1]) {
+      for (let i = 0; i < 3; i++) zone(sgn * (i - 1), sgn * 1, i === 1 ? '몬스터' : '', 'm');
+      zone(sgn * -2, sgn * 2, '마법', 'g'); zone(sgn * 2, sgn * 2, '마법', 'g');
+      zone(sgn * -2, sgn * 1, '묘지', 'pile'); zone(sgn * 2, sgn * 1, '덱', 'pile');
+      // 진영 문구
+      const [tx, ty] = P(-sgn * 1.2, sgn * 3.55);
+      g.font = `900 46px ${UI_FONT}`; g.textAlign = 'center'; g.fillStyle = gold(0.16);
+      g.fillText(sgn === 1 ? 'MY FIELD' : 'RIVAL FIELD', tx, ty);
+      // 모서리 장식
+      for (const sx of [-1, 1]) {
+        const [ox, oy] = P(sx * 4.1, sgn * 5.2);
+        g.strokeStyle = gold(0.4); g.lineWidth = 3;
+        g.beginPath(); g.arc(ox, oy, 46, 0, 6.283); g.stroke();
+        g.beginPath(); g.arc(ox, oy, 26, 0, 6.283); g.stroke();
+      }
+    }
+  });
+}
+function bannerTex(text, col, emblemTxt) {
+  return canvasTex(512, 1024, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, col); gr.addColorStop(1, '#0a0508');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#e8ba5a'; g.lineWidth = 10; rr(g, 26, 26, w - 52, h - 120, 30); g.stroke();
+    g.lineWidth = 3; rr(g, 46, 46, w - 92, h - 160, 22); g.stroke();
+    g.font = '200px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(emblemTxt, w / 2, 300);
+    g.font = `900 64px ${UI_FONT}`; g.fillStyle = '#ffe7b0'; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 12;
+    [...text].forEach((ch, i) => g.fillText(ch, w / 2, 520 + i * 72));
+  });
 }
 function backTex() {
   const c = document.createElement('canvas'); c.width = 256; c.height = 358;
@@ -115,28 +151,40 @@ function backTex() {
   g.save(); g.translate(128, 179);
   for (let i = 0; i < 36; i++) { g.rotate(Math.PI / 18); g.fillStyle = i % 2 ? 'rgba(217,176,79,.08)' : 'rgba(217,176,79,.16)'; g.beginPath(); g.moveTo(0, 0); g.lineTo(-10, -200); g.lineTo(10, -200); g.fill(); }
   g.restore();
-  g.fillStyle = '#f2c15a'; g.font = 'bold 44px Galmuri11, sans-serif'; g.textAlign = 'center'; g.shadowColor = '#f2c15a'; g.shadowBlur = 16;
+  g.fillStyle = '#f2c15a'; g.font = `900 44px ${UI_FONT}`; g.textAlign = 'center'; g.shadowColor = '#f2c15a'; g.shadowBlur = 16;
   g.fillText('HAPPY', 128, 170); g.fillText('CARD', 128, 220);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 function glowTex() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   return new THREE.CanvasTexture(c);
+}
+function emblemTex() {
+  return canvasTex(512, 512, (g, w) => {
+    g.translate(w / 2, w / 2);
+    const gr = g.createRadialGradient(-60, -60, 10, 0, 0, 250); gr.addColorStop(0, '#fff3c4'); gr.addColorStop(0.5, '#e8b54a'); gr.addColorStop(1, '#8a5a12');
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 240, 0, 6.283); g.fill();
+    g.strokeStyle = '#5a3a08'; g.lineWidth = 6; g.beginPath(); g.arc(0, 0, 200, 0, 6.283); g.stroke();
+    g.font = `900 46px ${UI_FONT}`; g.fillStyle = '#5a3a08'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const txt = '★ HAPPY CARD ★ HAPPY CARD ';
+    [...txt].forEach((ch, i) => { g.save(); g.rotate(i / txt.length * 6.283); g.fillText(ch, 0, -218 + 0); g.restore(); });
+    g.font = '170px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif'; g.fillText('🃏', 0, 10);
+  });
 }
 
 /* ---------------- 텍스트 스프라이트 ---------------- */
-function textSprite(text, { size = 0.5, color = '#fff', stroke = '#000', font = 'Galmuri11', w = 512 } = {}) {
+function textSprite(text, { size = 0.5, color = '#fff', stroke = '#000', font = UI_FONT, w = 512 } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = 128;
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, depthTest: false, toneMapped: false });
   const sp = new THREE.Sprite(mat); sp.scale.set(size * (w / 128), size, 1); sp.renderOrder = 10;
   sp.userData.set = (txt, col = color) => {
     const g = c.getContext('2d'); g.clearRect(0, 0, w, 128);
-    g.font = `bold 72px ${font}, Pretendard, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.lineWidth = 14; g.strokeStyle = stroke; g.lineJoin = 'round'; g.strokeText(txt, w / 2, 66);
+    g.font = `900 70px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 12; g.strokeStyle = stroke; g.lineJoin = 'round'; g.strokeText(txt, w / 2, 66);
     const gr = g.createLinearGradient(0, 30, 0, 100); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.45, col); gr.addColorStop(1, col);
     g.fillStyle = gr; g.fillText(txt, w / 2, 66);
     t.needsUpdate = true;
@@ -154,7 +202,7 @@ void main(){
   vec4 b=texture2D(map,vUv); if(b.a<.02) discard;
   vec3 V=normalize(cameraPosition-vW);
   float t=vUv.x*.7+vUv.y*.9+V.x*1.7+V.z*1.2+time*.035;
-  vec3 c=b.rgb*1.06;
+  vec3 c=b.rgb*1.2;
   float a0=texture2D(m0,vUv).a*i0; vec3 h0=texture2D(p0,vec2(fract(t),.5)).rgb; c=mix(c,scr(c,h0),a0*.8);
   float a1=texture2D(m1,vUv).a*i1; vec3 h1=texture2D(p1,vec2(fract(t*1.31+.37),.5)).rgb; c=mix(c,scr(c,h1),a1*.8);
   vec2 gp=vec2(.5+V.x*.9,.5-V.z*.6+.2);
@@ -178,8 +226,8 @@ function maskTex(l) {
 }
 const CARD_W = 0.66, CARD_H = 0.924;
 const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H).rotateX(-Math.PI / 2);
-const glowGeo = new THREE.PlaneGeometry(CARD_W + 0.22, CARD_H + 0.22).rotateX(-Math.PI / 2);
-const bodyGeo = new THREE.BoxGeometry(CARD_W * 0.985, 0.018, CARD_H * 0.985);
+const glowGeo = new THREE.PlaneGeometry(CARD_W + 0.24, CARD_H + 0.24).rotateX(-Math.PI / 2);
+const bodyGeo = new RoundedBoxGeometry(CARD_W * 0.99, 0.02, CARD_H * 0.99, 2, 0.008);
 let bodyMats;
 
 function makeCardMesh(card) {
@@ -190,9 +238,9 @@ function makeCardMesh(card) {
   });
   shaderMats.add(mat);
   const m = new THREE.Mesh(cardGeo, mat); m.renderOrder = 2;
-  const body = new THREE.Mesh(bodyGeo, bodyMats); body.position.y = -0.011; body.castShadow = true; m.add(body);
+  const body = new THREE.Mesh(bodyGeo, bodyMats); body.position.y = -0.012; body.castShadow = true; m.add(body);
   const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ map: glowT, color: 0xffd34d, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-  glow.position.y = -0.025; m.add(glow); m.userData.glow = glow; m.userData.body = body;
+  glow.position.y = -0.026; m.add(glow); m.userData.glow = glow; m.userData.body = body;
   setHolo(m, card); scene.add(m);
   return m;
 }
@@ -206,241 +254,260 @@ function setHolo(m, card) {
 }
 function disposeCard(m) { scene.remove(m); shaderMats.delete(m.material); m.material.dispose(); m.userData.glow.material.dispose(); }
 
-/* ---------------- 장면 구성 ---------------- */
-const geoCache = {};
-const boxGeo = (w, h, d) => geoCache[`${w}|${h}|${d}`] || (geoCache[`${w}|${h}|${d}`] = new THREE.BoxGeometry(w, h, d));
-const planeGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+/* ---------------- 재질 ---------------- */
 const M = {};
-function mat(map, extra = {}) { return new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 1.2, roughness: 0.88, metalness: 0, ...extra }); }
-function box(x, y, z, w, h, d, material, cast = true, parent = scene) {
-  const m = new THREE.Mesh(boxGeo(w, h, d), material); m.position.set(x, y, z);
-  m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m;
-}
-function tile(x, z, material, y = 0.002) { const m = new THREE.Mesh(planeGeo, material); m.position.set(x, y, z); m.receiveShadow = true; scene.add(m); return m; }
-
 function buildMaterials() {
-  M.parquet = mat(parquetT([26, 30]));
-  M.white = mat(noiseT('#d4d9da', 0.06, 2));
-  M.black = mat(noiseT('#0d0e12', 0.18, 3), { roughness: 0.6 });
-  M.orange = mat(woolT('#e06d18', 4), { roughness: 1 });
-  M.crimson = mat(planksT('#7b2d40', 5));
-  M.darkoak = mat(planksT('#3f2a19', 6));
-  M.log = mat(logT('#2b1c10', 61));
-  M.stone = mat(noiseT('#808080', 0.2, 8));
-  M.brick = mat(stoneBrickT());
-  M.cobble = mat(cobbleT());
-  M.lampOff = mat(lampT(false));
-  const on = lampT(true);
-  M.lampOn = mat(on, { emissive: new THREE.Color('#ffb24a'), emissiveMap: on, emissiveIntensity: 1.1 });
-  M.frameIn = mat(frameInT());
-  M.frameRim = mat(noiseT('#b38b57', 0.25, 22));
-  M.chestTop = mat(chestT(true)); M.chestSide = mat(chestT(false));
-  M.iron = new THREE.MeshStandardMaterial({ color: '#3a3a44', roughness: 0.35, metalness: 0.85 });
-  M.gold = new THREE.MeshStandardMaterial({ color: '#e8b54a', roughness: 0.3, metalness: 1 });
-  M.flame = new THREE.MeshStandardMaterial({ color: '#ffcf7a', emissive: '#ff9a2a', emissiveIntensity: 4, toneMapped: true });
-  M.stick = mat(noiseT('#7a5530', 0.2, 9));
-  M.button = mat(noiseT('#8f8f8f', 0.14, 10));
-  M.hopper = mat(noiseT('#3c3c42', 0.25, 13), { metalness: 0.4, roughness: 0.5 });
-  M.glass = new THREE.MeshStandardMaterial({ color: '#9fd8ff', emissive: '#6ab8ff', emissiveIntensity: 1.2, transparent: true, opacity: 0.85 });
-  const edge = new THREE.MeshStandardMaterial({ color: '#e6d3a0', roughness: 0.5, metalness: 0.5 });
-  bodyMats = [edge, edge, new THREE.MeshBasicMaterial({ color: '#000' }), new THREE.MeshStandardMaterial({ map: backT, roughness: 0.6 }), edge, edge];
+  M.gold = new THREE.MeshStandardMaterial({ color: '#e0ad4c', metalness: 1, roughness: 0.22, envMapIntensity: 1.3 });
+  M.goldDim = new THREE.MeshStandardMaterial({ color: '#b98a3a', metalness: 1, roughness: 0.38 });
+  M.brass = new THREE.MeshStandardMaterial({ color: '#c99a52', metalness: 1, roughness: 0.3 });
+  M.darkMetal = new THREE.MeshStandardMaterial({ color: '#2a2a33', metalness: 0.9, roughness: 0.32 });
+  M.table = new THREE.MeshPhysicalMaterial({ map: woodTex('#3b2014', '20,8,2', 5), color: '#ffffff', roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.12 });
+  M.lacquerRed = new THREE.MeshPhysicalMaterial({ map: woodTex('#5a1a1e', '25,4,6', 11, 512, 512), roughness: 0.4, clearcoat: 1, clearcoatRoughness: 0.15 });
+  M.chestWood = new THREE.MeshPhysicalMaterial({ map: woodTex('#6a3a1c', '30,12,4', 21, 512, 512), roughness: 0.45, clearcoat: 0.8, clearcoatRoughness: 0.2 });
+  const mt = matTex();
+  mt.repeat.set(1 / MAT_W, 1 / MAT_D); mt.offset.set(0.5, 0.5);
+  M.felt = new THREE.MeshStandardMaterial({ map: mt, roughness: 0.95, metalness: 0 });
+  M.velvet = new THREE.MeshStandardMaterial({ color: '#0d0a10', roughness: 1 });
+  M.floor = new THREE.MeshStandardMaterial({ map: floorTex(), roughness: 0.25, metalness: 0.15 });
+  M.marble = new THREE.MeshStandardMaterial({ color: '#6e655c', roughness: 0.35, metalness: 0, envMapIntensity: 0.5 });
+  M.glass = new THREE.MeshPhysicalMaterial({ color: '#fff6e8', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.22, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false });
+  M.flame = new THREE.MeshStandardMaterial({ color: '#ffd9a0', emissive: '#ffb347', emissiveIntensity: 3.5 });
+  M.wax = new THREE.MeshStandardMaterial({ color: '#f4ead8', roughness: 0.6 });
+  const edge = new THREE.MeshStandardMaterial({ color: '#e8c876', roughness: 0.3, metalness: 0.9 });
+  bodyMats = [edge, edge, new THREE.MeshBasicMaterial({ color: '#000' }), new THREE.MeshStandardMaterial({ map: backT, roughness: 0.5 }), edge, edge];
 }
 
+/* ---------------- 형상 도우미 ---------------- */
+function roundRectShape(w, h, r) {
+  const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h); s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s;
+}
+function ringGeo(w, h, r, t, depth, bevel = 0.006) {
+  const s = roundRectShape(w, h, r);
+  s.holes.push(roundRectShape(w - t * 2, h - t * 2, Math.max(0.01, r - t)));
+  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 10 });
+  g.rotateX(-Math.PI / 2); return g;
+}
+function mesh(geo, mat, x = 0, y = 0, z = 0, parent = scene, cast = true) {
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m;
+}
+
+/* ---------------- 방 · 테이블 ---------------- */
 function buildRoom() {
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(26, 30).rotateX(-Math.PI / 2), M.parquet);
-  floor.receiveShadow = true; scene.add(floor);
-  const wallH = 6;
-  for (const sx of [-1, 1]) box(sx * 13, wallH / 2, 0, 1, wallH, 30, M.darkoak, false);
-  for (const sz of [-1, 1]) box(0, wallH / 2, sz * 15, 26, wallH, 1, M.darkoak, false);
-  // 하단 돌 벽돌 띠
-  for (const sx of [-1, 1]) box(sx * 12.45, 0.6, 0, 0.1, 1.2, 29, M.brick, false);
-  for (const sz of [-1, 1]) box(0, 0.6, sz * 14.45, 25, 1.2, 0.1, M.brick, false);
-  // 기둥
-  for (const sx of [-1, 1]) for (const sz of [-10, -5, 0, 5, 10]) box(sx * 12.3, wallH / 2, sz, 0.9, wallH, 0.9, M.log, false);
-  // 창문 + 빛줄기
-  const beamMat = new THREE.MeshBasicMaterial({ color: '#ffe2a8', transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  for (const sx of [-1, 1]) for (const sz of [-7.5, 2.5]) {
-    const z = sz * sx;
-    box(sx * 12.48, 3.6, z, 0.06, 2, 1.6, M.glass, false);
-    box(sx * 12.45, 3.6, z, 0.12, 0.12, 1.7, M.darkoak, false); box(sx * 12.45, 3.6, z, 0.12, 2.1, 0.12, M.darkoak, false);
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 2.2, 7, 4, 1, true), beamMat);
-    beam.position.set(sx * 9.8, 2.4, z); beam.rotation.z = sx * 0.95; beam.rotation.y = Math.PI / 4; scene.add(beam);
+  // 바닥: 광택 대리석 원형 홀
+  mesh(new THREE.CircleGeometry(26, 96).rotateX(-Math.PI / 2), M.floor, 0, FLOOR_Y, 0, scene, false);
+  // 기둥 고리
+  const colGeo = new THREE.CylinderGeometry(0.55, 0.6, 9, 32), capGeo = new THREE.CylinderGeometry(0.85, 0.85, 0.35, 32);
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2, x = Math.cos(a) * 15, z = Math.sin(a) * 15;
+    mesh(colGeo, M.marble, x, FLOOR_Y + 4.5, z, scene, false);
+    mesh(capGeo, M.goldDim, x, FLOOR_Y + 0.17, z, scene, false); mesh(capGeo, M.goldDim, x, FLOOR_Y + 8.8, z, scene, false);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: '#ffb35c', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    sp.scale.setScalar(2.2); sp.position.set(x * 0.94, FLOOR_Y + 3.2, z * 0.94); scene.add(sp);
+    flickers.push({ l: null, base: 0, sp, ph: i * 1.7, s: 2.2 });
   }
-  // 벽 횃불
-  for (const sx of [-1, 1]) for (const sz of [-10, 0, 10]) wallTorch(sx * 11.8, 2.8, sz + 2.5, sx);
+  // 떠다니는 보케 빛
+  for (let i = 0; i < 40; i++) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: i % 3 ? '#ffcf8a' : '#9fc8ff', transparent: true, opacity: 0.12 + Math.random() * 0.15, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    const a = Math.random() * 6.283, r = 10 + Math.random() * 10;
+    sp.position.set(Math.cos(a) * r, FLOOR_Y + 2 + Math.random() * 9, Math.sin(a) * r); sp.scale.setScalar(0.6 + Math.random() * 1.8);
+    scene.add(sp); sways.push({ o: sp, ph: Math.random() * 6, bob: true, y0: sp.position.y });
+  }
 }
-function wallTorch(x, y, z, sx) {
-  const g = new THREE.Group(); g.position.set(x, y, z); scene.add(g);
-  const st = box(0, 0, 0, 0.1, 0.6, 0.1, M.stick, false, g); st.rotation.z = sx * 0.35;
-  const fl = new THREE.Mesh(boxGeo(0.14, 0.18, 0.14), M.flame); fl.position.set(-sx * 0.1, 0.33, 0); g.add(fl);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: '#ffb35c', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-  sp.scale.setScalar(1.1); sp.position.copy(fl.position); g.add(sp);
-  const l = new THREE.PointLight('#ff9d4a', 6, 8, 1.8); l.position.set(-sx * 0.3, 0.4, 0); g.add(l);
-  flickers.push({ l, base: 6, sp, ph: Math.random() * 10 });
+function buildTable() {
+  // 상판: 둥근 모서리 래커 원목
+  mesh(new RoundedBoxGeometry(11.6, 0.5, 13.6, 6, 0.22), M.table, 0, -0.27, 0);
+  // 금 띠
+  mesh(ringGeo(11.66, 13.66, 0.3, 0.05, 0.06), M.gold, 0, -0.2, 0, scene, false);
+  // 다리
+  const legGeo = new THREE.CylinderGeometry(0.28, 0.18, -FLOOR_Y - 0.5, 24);
+  for (const [x, z] of [[-4.8, -5.8], [4.8, -5.8], [-4.8, 5.8], [4.8, 5.8]]) {
+    mesh(legGeo, M.lacquerRed, x, (FLOOR_Y - 0.5) / 2, z);
+    mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.12, 24), M.gold, x, FLOOR_Y + 0.06, z);
+  }
+  // 플레이매트 (얇은 둥근 판) + 금 테두리
+  const felt = new THREE.ExtrudeGeometry(roundRectShape(MAT_W, MAT_D, 0.35), { depth: 0.02, bevelEnabled: false, curveSegments: 12 });
+  felt.rotateX(-Math.PI / 2);
+  mesh(felt, M.felt, 0, -0.02, 0, scene, false);
+  mesh(ringGeo(MAT_W + 0.14, MAT_D + 0.14, 0.42, 0.08, 0.025), M.gold, 0, -0.02, 0, scene, false);
+  // 중앙 문장 메달
+  const eg = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 64);
+  emblem = mesh(eg, [M.gold, new THREE.MeshStandardMaterial({ map: emblemTex(), metalness: 0.85, roughness: 0.3 }), M.gold], 0, 0.025, 0);
+  mesh(new THREE.TorusGeometry(0.46, 0.025, 12, 64).rotateX(Math.PI / 2), M.gold, 0, 0.03, 0);
 }
-
-const HALF = ['cWBBHBBWc', 'cWKMMMDWc', 'cWGLLLGWc', 'cWrrrrrWc', 'cWWWWWWWc', 'ccooooocc', 'coooooooc', 'coooooooc', 'ccccccccc'];
 export const slotPos = (kind, sgn, i) => kind === 'm' ? new THREE.Vector3(sgn * (i - 1), 0.085, sgn * 1) : new THREE.Vector3(sgn * (i === 0 ? -2 : 2), 0.085, sgn * 2);
 const gravePos = sgn => new THREE.Vector3(sgn * -2, 0.02, sgn * 1);
 const deckPos = sgn => new THREE.Vector3(sgn * 2, 0.02, sgn * 1);
+const slotRim = ringGeo(0.88, 1.14, 0.1, 0.035, 0.025, 0.006);
+const slotHitGeo = new THREE.PlaneGeometry(0.9, 1.16).rotateX(-Math.PI / 2);
+const trayGeo = ringGeo(0.92, 1.18, 0.12, 0.06, 0.04, 0.008);
 
-function itemFrame(x, z) {
-  box(x, 0.02, z, 0.94, 0.04, 0.94, M.frameIn, false);
-  const r = 0.07, h = 0.075, L = 0.98;
-  box(x, h / 2, z - L / 2 + r / 2, L, h, r, M.frameRim); box(x, h / 2, z + L / 2 - r / 2, L, h, r, M.frameRim);
-  box(x - L / 2 + r / 2, h / 2, z, r, h, L, M.frameRim); box(x + L / 2 - r / 2, h / 2, z, r, h, L, M.frameRim);
-}
 function buildBoard() {
   for (const sgn of [1, -1]) {
-    HALF.forEach((row, zi) => {
-      if (zi === 0 && sgn === -1) return;
-      [...row].forEach((ch, xi) => {
-        const x = (xi - 4) * sgn, z = zi * sgn;
-        const T = { c: M.crimson, W: M.white, B: M.white, H: M.white, K: M.black, D: M.black, M: M.white, G: M.white, L: M.lampOff, r: M.crimson, o: M.orange }[ch];
-        const t = tile(x, z, T);
-        if (ch === 'L') lampMats[sgn].push(t);
-        if (ch === 'B') { box(x, 0.06, z, 0.38, 0.12, 0.26, M.button); }
-        if (ch === 'H') {
-          box(x, 0.12, z, 0.5, 0.24, 0.5, M.hopper); box(x, 0.38, z, 0.96, 0.3, 0.96, M.hopper);
-          box(x, 0.535, z, 0.76, 0.02, 0.76, M.black, false);
-        }
-        if (ch === 'K' || ch === 'D') { const g2 = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({ map: glowT, color: ch === 'K' ? '#7a5cff' : '#ffcf6a', transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false })); g2.position.set(x, 0.01, z); g2.scale.setScalar(1.3); scene.add(g2); }
-        if (ch === 'M' || ch === 'G') {
-          itemFrame(x, z);
-          const kind = ch === 'M' ? 'm' : 'g', slot = kind === 'm' ? (x * sgn + 1) : (x * sgn < 0 ? 0 : 1);
-          const hit = new THREE.Mesh(planeGeo, new THREE.MeshBasicMaterial({ visible: false }));
-          hit.position.set(x, 0.08, z); hit.userData = { slotHit: true, sgn, kind, slot }; scene.add(hit); slotHits.push(hit);
-        }
-      });
-    });
+    for (let i = 0; i < 3; i++) addSlot('m', sgn, i);
+    for (let i = 0; i < 2; i++) addSlot('g', sgn, i);
+    // 묘지/덱 트레이 + 카드 더미
     for (const [k, pos] of [['grave', gravePos(sgn)], ['deck', deckPos(sgn)]]) {
-      const side = new THREE.MeshStandardMaterial({ color: '#e7dcc4', roughness: 0.7 });
-      const st = new THREE.Mesh(boxGeo(CARD_W, 1, CARD_H), [side, side, new THREE.MeshStandardMaterial({ map: backT, roughness: 0.5 }), M.black, side, side]);
+      mesh(trayGeo, M.darkMetal, pos.x, 0.0, pos.z, scene, false);
+      mesh(ringGeo(0.95, 1.21, 0.13, 0.015, 0.045, 0.004), M.gold, pos.x, 0.0, pos.z, scene, false);
+      const side = new THREE.MeshStandardMaterial({ color: '#8f8268', roughness: 0.8 });
+      const st = new THREE.Mesh(new RoundedBoxGeometry(CARD_W, 1, CARD_H, 2, 0.02), [side, side, new THREE.MeshStandardMaterial({ map: backT, roughness: 0.45 }), side, side, side]);
       st.position.copy(pos); st.scale.y = 0.001; st.visible = false; st.castShadow = true; scene.add(st);
       stacks[`${sgn}|${k}`] = st;
-      const lb = textSprite(k === 'grave' ? '묘지' : '덱', { size: 0.2, color: k === 'grave' ? '#c9b6ff' : '#ffe08a' });
+      const lb = textSprite(k === 'grave' ? '묘지' : '덱', { size: 0.2, color: k === 'grave' ? '#d6c4ff' : '#ffe7a8' });
       lb.position.set(pos.x, 0.55, pos.z); scene.add(lb); labels[`${sgn}|${k}`] = lb;
     }
-    const L = new THREE.PointLight('#ffb24a', 0, 5, 2); L.position.set(0, 0.6, sgn * 2); scene.add(L); lampLights[sgn] = L;
+    // 턴 표시 빛줄기 (내 턴에 금빛으로 켜짐)
+    for (const zOff of [2.75, 5.32]) {
+      const sm = new THREE.MeshStandardMaterial({ color: '#2a1a08', emissive: '#ffc25a', emissiveIntensity: 0, roughness: 0.4, metalness: 0.5 });
+      const strip = mesh(new RoundedBoxGeometry(zOff > 5 ? 7.4 : 5.2, 0.03, 0.06, 2, 0.012), sm, 0, 0.006, sgn * zOff, scene, false);
+      turnStrips[sgn].push(sm);
+    }
+    const L = new THREE.PointLight('#ffc25a', 0, 7, 2); L.position.set(0, 0.8, sgn * 3); scene.add(L); lampLights[sgn] = L;
   }
 }
+function addSlot(kind, sgn, i) {
+  const p = slotPos(kind, sgn, i);
+  mesh(slotRim, kind === 'm' ? M.gold : M.brass, p.x, 0.0, p.z, scene, false);
+  const hit = new THREE.Mesh(slotHitGeo, new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.set(p.x, 0.08, p.z); hit.userData = { slotHit: true, sgn, kind, slot: i }; scene.add(hit); slotHits.push(hit);
+}
 
-function lantern(x, y, z) {
-  const g = new THREE.Group(); g.position.set(x, y, z); scene.add(g);
-  box(0, 0.46, 0, 0.05, 0.12, 0.05, M.iron, false, g);
-  box(0, 0.37, 0, 0.26, 0.06, 0.26, M.iron, true, g);
-  box(0, 0.02, 0, 0.36, 0.06, 0.36, M.iron, true, g);
-  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(a * 0.15, 0.2, b * 0.15, 0.05, 0.32, 0.05, M.iron, false, g);
-  const fl = new THREE.Mesh(boxGeo(0.22, 0.24, 0.22), M.flame); fl.position.y = 0.18; g.add(fl);
+/* ---------------- 장식 ---------------- */
+function candleLantern(x, y, z, scale = 1) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.scale.setScalar(scale); scene.add(g);
+  const prof = [[0, 0], [0.26, 0], [0.28, 0.04], [0.22, 0.08], [0.2, 0.1]].map(([a, b]) => new THREE.Vector2(a, b));
+  mesh(new THREE.LatheGeometry(prof, 32), M.brass, 0, 0, 0, g);
+  for (let k = 0; k < 4; k++) { const a = k / 4 * 6.283 + 0.785; mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.62, 8), M.brass, Math.cos(a) * 0.19, 0.4, Math.sin(a) * 0.19, g); }
+  mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.56, 32, 1, true), M.glass, 0, 0.39, 0, g, false);
+  const top = [[0.24, 0], [0.12, 0.12], [0.05, 0.2], [0.05, 0.28]].map(([a, b]) => new THREE.Vector2(a, b));
+  mesh(new THREE.LatheGeometry(top, 32), M.brass, 0, 0.7, 0, g);
+  mesh(new THREE.TorusGeometry(0.06, 0.015, 8, 24), M.brass, 0, 1.02, 0, g);
+  mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.22, 20), M.wax, 0, 0.21, 0, g);
+  const fl = mesh(new THREE.SphereGeometry(0.035, 16, 12).scale(1, 2, 1), M.flame, 0, 0.37, 0, g, false);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: '#ffb35c', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-  sp.scale.setScalar(1.6); sp.position.y = 0.2; g.add(sp);
-  const l = new THREE.PointLight('#ffb35c', 10, 10, 1.6); l.position.y = 0.25; g.add(l);
-  flickers.push({ l, base: 10, sp, ph: Math.random() * 10 });
+  sp.position.y = 0.38; g.add(sp);
+  const l = new THREE.PointLight('#ffb560', 5, 7, 1.8); l.position.y = 0.45; g.add(l);
+  flickers.push({ l, base: 5, sp, fl, ph: Math.random() * 10, s: 0.7 });
+  return g;
 }
-function lanternPost(x, z) {
-  box(x, 0.65, z, 0.5, 1.3, 0.5, M.cobble);
-  box(x, 1.34, z, 0.56, 0.08, 0.56, M.brick);
-  lantern(x, 1.38, z);
-}
-// 상자: 걸쇠(흰 버튼)는 게임 카메라에서 가장 많이 보이는 한 면에만
+// 상자: 둥근 래커 원목 + 금 띠, 걸쇠는 게임 카메라에서 가장 많이 보이는 한 면에만
 function chest(x, z) {
-  const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g);
-  const mk = (bz) => {
-    const b = new THREE.Mesh(boxGeo(0.9, 0.86, 0.94), [M.chestSide, M.chestSide, M.chestTop, M.chestTop, M.chestSide, M.chestSide]);
-    b.position.set(0, 0.43, bz); b.castShadow = b.receiveShadow = true; g.add(b);
-  };
-  mk(-0.47); mk(0.47);
-  const c = new THREE.Vector3(x, 0.43, z), toCam = GAME_CAM.clone().sub(c).normalize();
+  const g = new THREE.Group(); g.position.set(x, FLOOR_Y, z); scene.add(g);
+  const W = 1.0, H = 0.78, L = 1.7;
+  mesh(new RoundedBoxGeometry(W, H * 0.62, L, 4, 0.06), M.chestWood, 0, H * 0.31, 0, g);
+  // 반원통 뚜껑 (z축 방향, 위쪽 절반)
+  const lidGeo = new THREE.CylinderGeometry(W / 2, W / 2, L - 0.02, 40, 1, false, Math.PI / 2, Math.PI); lidGeo.rotateX(Math.PI / 2);
+  const lid = new THREE.Mesh(lidGeo, M.chestWood); lid.scale.set(1, 0.55, 1); lid.position.set(0, H * 0.62, 0); lid.castShadow = true; lid.receiveShadow = true; g.add(lid);
+  for (const bz of [-L / 2 + 0.18, 0, L / 2 - 0.18]) {
+    mesh(new RoundedBoxGeometry(W + 0.04, H * 0.62 + 0.02, 0.07, 2, 0.02), M.gold, 0, H * 0.31, bz, g);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(W / 2 + 0.015, 0.03, 8, 32, Math.PI), M.gold);
+    band.scale.set(1, 0.55, 1); band.position.set(0, H * 0.62, bz); g.add(band);
+  }
+  const c = new THREE.Vector3(x, FLOOR_Y + 0.4, z), toCam = GAME_CAM.clone().sub(c).normalize();
   const faces = [
-    { n: new THREE.Vector3(1, 0, 0), area: 1.88, p: [0.46, 0.5, 0] },
-    { n: new THREE.Vector3(-1, 0, 0), area: 1.88, p: [-0.46, 0.5, 0] },
-    { n: new THREE.Vector3(0, 0, 1), area: 0.9, p: [0, 0.5, 0.95] },
-    { n: new THREE.Vector3(0, 0, -1), area: 0.9, p: [0, 0.5, -0.95] },
+    { n: new THREE.Vector3(1, 0, 0), area: L }, { n: new THREE.Vector3(-1, 0, 0), area: L },
+    { n: new THREE.Vector3(0, 0, 1), area: W }, { n: new THREE.Vector3(0, 0, -1), area: W },
   ];
   const best = faces.reduce((a, f) => (f.n.dot(toCam) * f.area > a.n.dot(toCam) * a.area ? f : a));
-  const latch = new THREE.Mesh(boxGeo(best.n.x ? 0.06 : 0.14, 0.22, best.n.x ? 0.14 : 0.06), new THREE.MeshStandardMaterial({ color: '#e9e9e9', roughness: 0.3, metalness: 0.7 }));
-  latch.position.set(...best.p); latch.castShadow = true; g.add(latch);
+  const clasp = new THREE.Group();
+  mesh(new RoundedBoxGeometry(0.2, 0.26, 0.05, 2, 0.02), M.gold, 0, 0, 0, clasp);
+  mesh(new THREE.SphereGeometry(0.045, 16, 12), new THREE.MeshStandardMaterial({ color: '#fdfdfd', metalness: 0.4, roughness: 0.15 }), 0, -0.02, 0.035, clasp);
+  const off = best.n.x ? W / 2 + 0.03 : L / 2 + 0.03;
+  clasp.position.set(best.n.x * off, H * 0.6, best.n.z * off);
+  clasp.rotation.y = Math.atan2(best.n.x, best.n.z);
+  g.add(clasp);
 }
-function banner(x, z, rotY, text, col, emblem) {
-  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rotY; scene.add(g);
-  box(0, 1.8, 0, 0.14, 3.6, 0.14, M.stick, true, g);
-  box(0, 3.45, 0.1, 1.2, 0.1, 0.1, M.stick, false, g);
-  box(-0.62, 3.45, 0.1, 0.12, 0.16, 0.16, M.gold, false, g); box(0.62, 3.45, 0.1, 0.12, 0.16, 0.16, M.gold, false, g);
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 2.1, 1, 8), new THREE.MeshStandardMaterial({ map: bannerTex(text, col, emblem), side: THREE.DoubleSide, roughness: 1 }));
-  cloth.geometry.translate(0, -1.05, 0);
-  cloth.position.set(0, 3.4, 0.14); cloth.castShadow = true; g.add(cloth);
-  sways.push({ o: cloth, ph: Math.random() * 6 });
+function banner(x, z, rotY, text, col, em) {
+  const g = new THREE.Group(); g.position.set(x, FLOOR_Y, z); g.rotation.y = rotY; scene.add(g);
+  mesh(new THREE.CylinderGeometry(0.05, 0.07, 6.2, 16), M.brass, 0, 3.1, 0, g);
+  mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.7, 12).rotateZ(Math.PI / 2), M.brass, 0, 5.9, 0.08, g);
+  for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.08, 16, 12), M.gold, s * 0.88, 5.9, 0.08, g);
+  mesh(new THREE.SphereGeometry(0.12, 16, 12), M.gold, 0, 6.25, 0, g);
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 3.0, 12, 24), new THREE.MeshPhysicalMaterial({ map: bannerTex(text, col, em), side: THREE.DoubleSide, roughness: 0.8, sheen: 1, sheenColor: new THREE.Color('#ffd9a0'), sheenRoughness: 0.5 }));
+  cloth.geometry.translate(0, -1.5, 0);
+  cloth.position.set(0, 5.85, 0.12); cloth.castShadow = true; g.add(cloth);
+  cloth.userData.base = cloth.geometry.attributes.position.array.slice();
+  sways.push({ o: cloth, ph: Math.random() * 6, cloth: true });
 }
-function lever(sgn, kind, z) {
-  const x = sgn * 4.7, zz = sgn * z;
-  box(x, 0.35, zz, 0.9, 0.7, 0.9, M.brick);
-  box(x, 0.73, zz, 0.45, 0.08, 0.6, M.cobble);
-  const pivot = new THREE.Group(); pivot.position.set(x, 0.78, zz); scene.add(pivot);
-  const stick = new THREE.Mesh(boxGeo(0.1, 0.62, 0.1), M.stick); stick.position.y = 0.3; stick.castShadow = true; pivot.add(stick);
-  const knob = new THREE.Mesh(boxGeo(0.17, 0.17, 0.17), new THREE.MeshStandardMaterial({ color: kind === 'm' ? '#e0402b' : '#2a9fe0', emissive: kind === 'm' ? '#601005' : '#053a60', emissiveIntensity: 1.4, roughness: 0.3 }));
-  knob.position.y = 0.62; pivot.add(knob);
-  pivot.rotation.x = -0.6 * sgn;
-  const hit = new THREE.Mesh(boxGeo(1, 1.6, 1), new THREE.MeshBasicMaterial({ visible: false }));
-  hit.position.set(x, 0.8, zz); hit.userData = { leverHit: true, sgn, kind }; scene.add(hit);
-  const lb = textSprite(kind === 'm' ? '몬스터 레버' : '마법 레버', { size: 0.2, color: kind === 'm' ? '#ff9a8a' : '#8ad6ff' });
-  lb.position.set(x, 1.75, zz); scene.add(lb);
-  levers.push({ sgn, kind, pivot, hit, base: -0.6 * sgn });
+// 레버 대신: 크리스탈 소환 오브 (클릭하면 카드 뽑기)
+function summonOrb(sgn, kind, z) {
+  const x = sgn * (kind === 'm' ? 2.85 : 3.85), zz = sgn * z;
+  const g = new THREE.Group(); g.position.set(x, 0, zz); scene.add(g);
+  const prof = [[0, 0], [0.3, 0], [0.32, 0.04], [0.16, 0.1], [0.1, 0.3], [0.14, 0.36], [0.2, 0.4], [0.18, 0.43]].map(([a, b]) => new THREE.Vector2(a, b));
+  mesh(new THREE.LatheGeometry(prof, 40), M.gold, 0, 0, 0, g);
+  const col = kind === 'm' ? '#ff5a4a' : '#4ab8ff';
+  const orbMat = new THREE.MeshPhysicalMaterial({ color: col, emissive: col, emissiveIntensity: 0.9, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.82, clearcoat: 1, clearcoatRoughness: 0.04 });
+  const orb = mesh(new THREE.SphereGeometry(0.24, 48, 32), orbMat, 0, 0.66, 0, g);
+  const core = mesh(new THREE.IcosahedronGeometry(0.1, 0), new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: col, emissiveIntensity: 3 }), 0, 0.66, 0, g, false);
+  const ring = mesh(new THREE.TorusGeometry(0.32, 0.012, 8, 64), M.gold, 0, 0.66, 0, g, false);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: col, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  sp.scale.setScalar(1.3); sp.position.y = 0.66; g.add(sp);
+  const l = new THREE.PointLight(col, 1.5, 3, 2); l.position.y = 0.7; g.add(l);
+  const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.2, 12), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.set(x, 0.55, zz); hit.userData = { leverHit: true, sgn, kind }; scene.add(hit);
+  const lb = textSprite(kind === 'm' ? '몬스터 소환' : '마법 소환', { size: 0.18, color: kind === 'm' ? '#ffb0a6' : '#a6dcff' });
+  lb.position.set(x, 1.2, zz); scene.add(lb);
+  levers.push({ sgn, kind, hit, orb, core, ring, sp, light: l, pivot: g });
 }
 function buildDecor() {
   for (const sgn of [1, -1]) {
-    lanternPost(sgn * 3.9, sgn * 2.2); lanternPost(-sgn * 3.9, sgn * 2.2);
-    lever(sgn, 'm', 3.0); lever(sgn, 'g', 4.4);
-    chest(-sgn * 6.2, sgn * 1.2); chest(-sgn * 6.2, sgn * 3.4);
+    summonOrb(sgn, 'm', 3.55); summonOrb(sgn, 'g', 3.55);
+    for (const sx of [-1, 1]) candleLantern(sx * 5.05, 0, sgn * 6.25, 0.9);
+    candleLantern(-sgn * 3.9, 0, sgn * 3.6, 0.8);
+    chest(-sgn * 7.4, sgn * 1.4); chest(-sgn * 7.4, sgn * 3.7);
     const ry = sgn > 0 ? Math.PI / 2 : -Math.PI / 2;
-    banner(-sgn * 7.6, sgn * 0.6, ry, '해피카드', '#7a1f35', '🃏');
-    banner(-sgn * 7.6, sgn * 2.4, ry, '대전', '#1f6a6a', '⚔');
-    banner(-sgn * 7.6, sgn * 4.2, ry, '묘지반환구', '#7a1f35', '🍋');
-    lantern(sgn * 6.5, 0, sgn * 6.5);
-    // 책장 느낌의 통
-    for (const k of [0, 1]) { const b = box(sgn * 6.4, 0.45, -sgn * (6 + k * 1.1), 0.9, 0.9, 0.9, M.darkoak); b.rotation.y = 0.1 * k; }
+    banner(-sgn * 9.4, sgn * 0.5, ry, '해피카드', '#6a1430', '🃏');
+    banner(-sgn * 9.4, sgn * 3.6, ry, '대전', '#0f4a5a', '⚔️');
+    banner(sgn * 9.4, -sgn * 2, -ry, '묘지반환구', '#3a1a5a', '🍋');
   }
-  for (const sx of [-1, 1]) for (let z = -8; z <= 8; z++) box(sx * 5, -0.03, z, 1, 0.08, 1, M.crimson, false);
-  // 떠다니는 먼지
-  const n = quality === 'low' ? 150 : 450, arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { arr[i * 3] = (Math.random() - 0.5) * 22; arr[i * 3 + 1] = Math.random() * 5.5; arr[i * 3 + 2] = (Math.random() - 0.5) * 26; }
+  const n = quality === 'low' ? 150 : 420, arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i * 3] = (Math.random() - 0.5) * 24; arr[i * 3 + 1] = FLOOR_Y + Math.random() * 9; arr[i * 3 + 2] = (Math.random() - 0.5) * 26; }
   const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-  dust = new THREE.Points(dg, new THREE.PointsMaterial({ map: glowT, color: '#ffd9a0', size: 0.07, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+  dust = new THREE.Points(dg, new THREE.PointsMaterial({ map: glowT, color: '#ffe2b0', size: 0.06, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
   scene.add(dust);
 }
 
-/* ---------------- 초기화 / 루프 ---------------- */
+/* ---------------- 초기화 ---------------- */
 export function setQuality(q) { quality = q; localStorage.setItem('hc_q', q); applyQuality(); }
 function applyQuality() {
   if (!R) return;
   R.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio, 2) : quality === 'mid' ? Math.min(window.devicePixelRatio, 1.25) : 1);
   R.shadowMap.enabled = quality !== 'low';
   if (sun) { sun.castShadow = quality !== 'low'; sun.shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  for (const f of flickers) if (f.l) f.l.visible = quality !== 'low';
+  for (const o of levers) o.light.visible = quality !== 'low';
   scene && scene.traverse(o => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => m.needsUpdate = true); } });
   onResize();
 }
 export function init(canvas) {
   R = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   R.outputColorSpace = THREE.SRGBColorSpace;
-  R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.15;
+  R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
   R.shadowMap.type = THREE.PCFSoftShadowMap;
   scene = new THREE.Scene();
-  scene.background = new THREE.Color('#0d0906'); scene.fog = new THREE.FogExp2('#120b07', 0.028);
-  cam = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+  scene.background = new THREE.Color('#07050a'); scene.fog = new THREE.FogExp2('#0a0610', 0.03);
+  cam = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 120);
+  // 반사용 환경맵 (금속·래커가 반짝이게)
+  const pm = new THREE.PMREMGenerator(R);
+  scene.environment = pm.fromScene(new RoomEnvironment(R), 0.04).texture;
   blankMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1); blankMask.needsUpdate = true;
   backT = backTex(); glowT = glowTex();
   buildMaterials();
-  scene.add(new THREE.HemisphereLight('#ffe7c2', '#2a1a10', 1.0));
-  scene.add(new THREE.AmbientLight('#3a2a20', 0.6));
-  sun = new THREE.DirectionalLight('#ffe2b0', 1.7);
-  sun.position.set(5, 12, 7); sun.castShadow = true;
-  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 14, bottom: -14, near: 1, far: 40 });
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; scene.add(sun);
-  const rim = new THREE.DirectionalLight('#7aa8ff', 0.35); rim.position.set(-6, 6, -8); scene.add(rim);
-  buildRoom(); buildBoard(); buildDecor();
+  scene.add(new THREE.HemisphereLight('#ffe3c8', '#1a1020', 0.35));
+  // 테이블 위 스포트라이트 (부드러운 그림자)
+  sun = new THREE.SpotLight('#ffe8c8', 260, 30, 0.62, 0.65, 1.6);
+  sun.position.set(1.5, 14, 4); sun.target.position.set(0, 0, 0); scene.add(sun.target);
+  sun.castShadow = true; sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.02; sun.shadow.radius = 6; scene.add(sun);
+  const fill = new THREE.DirectionalLight('#8fb0ff', 0.35); fill.position.set(-8, 6, -6); scene.add(fill);
+  const warm = new THREE.DirectionalLight('#ffb070', 0.3); warm.position.set(8, 4, 8); scene.add(warm);
+  buildRoom(); buildTable(); buildBoard(); buildDecor();
 
   composer = new EffectComposer(R);
   composer.addPass(new RenderPass(scene, cam));
-  bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.45, 0.88);
+  bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.45, 0.5, 0.86);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
@@ -458,6 +525,7 @@ function onResize() {
   if (bloom) bloom.resolution.set(w / 2, h / 2);
 }
 export function setMode(m) { mode = m; }
+
 
 const easeOut = k => 1 - Math.pow(1 - k, 3), easeIn = k => k * k * k;
 const easeIO = k => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
@@ -483,9 +551,23 @@ function loop(now) {
     pos.needsUpdate = true; p.pts.material.opacity = Math.max(0, p.life / p.max);
     if (p.life <= 0) { scene.remove(p.pts); p.pts.geometry.dispose(); p.pts.material.dispose(); particles.splice(i, 1); }
   }
-  for (const f of flickers) { const k = 0.85 + 0.1 * Math.sin(t * 9 + f.ph) + 0.07 * Math.sin(t * 23 + f.ph * 2); f.l.intensity = f.base * k; f.sp.scale.setScalar(1.3 * k + 0.2); }
-  for (const s of sways) s.o.rotation.x = Math.sin(t * 0.9 + s.ph) * 0.05;
+  for (const f of flickers) {
+    const k = 0.88 + 0.08 * Math.sin(t * 9 + f.ph) + 0.05 * Math.sin(t * 23 + f.ph * 2);
+    if (f.l) f.l.intensity = f.base * k;
+    f.sp.scale.setScalar(f.s * k);
+    if (f.fl) f.fl.scale.set(1, 0.9 + 0.2 * k, 1);
+  }
+  for (const s of sways) {
+    if (s.bob) { s.o.position.y = s.y0 + Math.sin(t * 0.4 + s.ph) * 0.4; continue; }
+    if (s.cloth) { // 깃발 천이 부드럽게 일렁임
+      const p = s.o.geometry.attributes.position, b = s.o.userData.base;
+      for (let i = 0; i < p.count; i++) { const y = b[i * 3 + 1], depth = -y / 3; p.array[i * 3 + 2] = b[i * 3 + 2] + Math.sin(t * 1.6 + s.ph + y * 2.2 + b[i * 3] * 1.5) * 0.06 * depth; }
+      p.needsUpdate = true; if ((Math.floor(t * 10) % 3) === 0) s.o.geometry.computeVertexNormals();
+    }
+  }
   if (dust) { dust.rotation.y = t * 0.01; dust.position.y = Math.sin(t * 0.2) * 0.2; }
+  if (emblem) emblem.rotation.y = t * 0.25;
+  for (const o of levers) { o.core.rotation.x = t * 0.9; o.core.rotation.y = t * 1.3; o.ring.rotation.x = Math.PI / 2 + Math.sin(t * 0.8 + o.sgn) * 0.35; o.ring.rotation.y = t * 0.6; o.orb.position.y = 0.66 + Math.sin(t * 1.5 + o.sgn + (o.kind === 'm' ? 0 : 1)) * 0.025; }
   for (const m of shaderMats) m.uniforms.time.value = t;
   for (const [iid, m] of cardMeshes) {
     const u = m.material.uniforms, hv = hovered === m && !m.userData.busy;
@@ -502,10 +584,10 @@ function loop(now) {
   camBlend += ((mode === 'game' ? 1 : 0) - camBlend) * 0.04;
   camT += dt * 0.07;
   const orbit = new THREE.Vector3(Math.sin(camT) * 11, 7.2 + Math.sin(camT * 1.7) * 0.6, Math.cos(camT) * 11);
-  const asp = cam.aspect, gh = asp < 0.8 ? 11.5 : GAME_CAM.y, gz = asp < 0.8 ? 7.6 : GAME_CAM.z;
+  const asp = cam.aspect, gh = asp < 0.8 ? 9.6 : GAME_CAM.y, gz = asp < 0.8 ? 6.4 : GAME_CAM.z;
   const game = new THREE.Vector3(mouse.x * 0.45, gh * zoom, gz * zoom + mouse.y * 0.25);
   cam.position.copy(orbit.lerp(game, camBlend));
-  tmpV.set(0, 0, camBlend * 0.9); cam.lookAt(tmpV);
+  tmpV.set(0, 0, camBlend * 0.75); cam.lookAt(tmpV);
   if (quality === 'low') R.render(scene, cam); else composer.render();
 }
 
@@ -617,8 +699,8 @@ export function clearBoard() { sync({ sides: [] }, me); targets.clear(); selecte
 export function setLamps(active) {
   for (const sgn of [1, -1]) {
     const on = active === sgn;
-    lampMats[sgn].forEach(t => { t.material = on ? M.lampOn : M.lampOff; });
-    lampLights[sgn].intensity = on ? 4 : 0;
+    turnStrips[sgn].forEach(m => { m.emissiveIntensity = on ? 2.4 : 0.05; });
+    lampLights[sgn].intensity = on ? 3 : 0;
   }
 }
 export function demo() {
@@ -670,9 +752,11 @@ function shake(m) {
 }
 export function pullLever(sgn, kind) {
   const l = levers.find(x => x.sgn === sgn && x.kind === kind); if (!l) return;
-  tween(160, k => { l.pivot.rotation.x = l.base * (1 - 2 * k); }, easeOut, () => tween(260, k => { l.pivot.rotation.x = -l.base + 2 * l.base * k; }, easeIO));
+  // 오브가 번쩍이며 맥동
+  tween(520, k => { const s = 1 + Math.sin(k * Math.PI) * 0.35; l.orb.scale.setScalar(s); l.sp.scale.setScalar(1.3 + Math.sin(k * Math.PI) * 1.4); l.light.intensity = 1.5 + Math.sin(k * Math.PI) * 6; l.orb.material.emissiveIntensity = 0.9 + Math.sin(k * Math.PI) * 2.5; }, easeOut,
+    () => { l.orb.scale.setScalar(1); l.sp.scale.setScalar(1.3); l.light.intensity = 1.5; l.orb.material.emissiveIntensity = 0.9; });
   const back = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ map: backT, transparent: true, side: THREE.DoubleSide }));
-  const from = l.pivot.position.clone().add(new THREE.Vector3(0, 0.6, 0)), to = new THREE.Vector3(sgn * 1.5, 1.4, sgn * 3.2);
+  const from = l.pivot.position.clone().add(new THREE.Vector3(0, 0.66, 0)), to = new THREE.Vector3(sgn * 1.5, 1.4, sgn * 3.2);
   back.position.copy(from); scene.add(back);
   burst(from, kind === 'm' ? '#ff7a5a' : '#5ac8ff', 16, 1.2, 0.08);
   tween(600, k => { back.position.lerpVectors(from, to, k); back.position.y += Math.sin(k * Math.PI) * 0.8; back.rotation.z = k * Math.PI * 2; back.material.opacity = k > 0.8 ? (1 - k) / 0.2 : 1; }, easeOut,
@@ -749,6 +833,7 @@ function runFx(f) {
     case 'draw': { const p = deckPos(f.side === me ? 1 : -1); floatText(p, '+1 장', '#ffe08a'); sfx('flip'); break; }
   }
 }
+export function demoIids() { return [...cardMeshes.keys()]; }
 export function screenOf(iid) {
   const m = cardMeshes.get(iid); if (!m) return null;
   const v = (m.userData.base || m.position).clone().project(cam);

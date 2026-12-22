@@ -2,14 +2,11 @@ services:
   - type: web
     name: happy-card
     runtime: node
+    plan: free
     buildCommand: npm install
     startCommand: npm start
     envVars:
       - key: ADMIN_PASSWORD
         sync: false
-      - key: DATA_DIR
-        value: /var/data
-    disk:
-      name: happy-card-data
-      mountPath: /var/data
-      sizeGB: 1
+      - key: MONGODB_URI
+        sync: false

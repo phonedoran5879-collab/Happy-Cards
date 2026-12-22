@@ -6,6 +6,7 @@ Render 서버 하나로 계정 · 덱 · 카드팩 · 운영자 카드 제작 ·
 ## 파일 구성
 ```
 server.js          서버 (Express + Socket.io) — 계정/카드/팩/덱 API, 대전 규칙 엔진
+storage.js         영구 저장소 (MongoDB 또는 디스크) — 카드·유저·그림 저장, 자동 백업
 package.json
 render.yaml        Render 배포 설정 (영구 디스크 포함)
 public/
@@ -26,18 +27,32 @@ npm start
 
 ## Render 배포
 1. 이 폴더를 GitHub 저장소에 올립니다.
-2. Render → New → **Blueprint** → 저장소 선택 (render.yaml 이 자동 적용됨)
-   - 또는 New → Web Service: Build `npm install`, Start `npm start`
+2. Render → New → Web Service (또는 Blueprint로 render.yaml 사용): Build `npm install`, Start `npm start`
 3. 환경변수
    - `ADMIN_PASSWORD` : 운영자 비밀번호 (**꼭 바꾸세요**, 안 정하면 `admin1234`)
-   - `DATA_DIR` : 데이터 저장 위치. 영구 디스크를 붙였다면 그 경로(예: `/var/data`)
-4. **중요:** Render 무료 플랜은 디스크가 재시작 때마다 초기화됩니다.
-   계정·카드·카드팩을 유지하려면 유료 인스턴스 + Disk(1GB)를 붙이고 `DATA_DIR`을 그 경로로 지정하세요.
-   (render.yaml 에 이미 들어있음) — 데이터는 10분마다 `DATA_DIR/backups/` 에 자동 백업됩니다(최근 30개).
+   - `MONGODB_URI` : **카드 영구 저장용** (아래 참고)
+
+## 만든 카드가 사라지지 않게 하기 (영구 저장)
+Render 무료 플랜은 서버가 재시작·재배포될 때마다 디스크가 지워집니다. 그래서 무료 데이터베이스에 저장하도록 해 두었어요.
+
+**MongoDB Atlas 무료(M0) 연결 — 추천, 0원**
+1. mongodb.com/atlas 가입 → 무료(M0) 클러스터 만들기
+2. Database Access → 사용자(아이디·비밀번호) 추가
+3. Network Access → `0.0.0.0/0` 추가 (Render 서버가 접속할 수 있게)
+4. Connect → Drivers → `mongodb+srv://아이디:<password>@...` 주소 복사, `<password>`를 실제 비밀번호로 바꿈
+5. Render → 서비스 → Environment → `MONGODB_URI` 에 붙여넣고 저장
+
+연결되면 카드·카드팩·유저·덱·직접 그린 그림·홀로 이미지가 전부 DB에 저장되어 재시작해도 그대로 남습니다.
+처음 연결할 때 서버 디스크에 있던 데이터는 자동으로 DB로 옮겨집니다. 30분마다 DB 안에 자동 백업(최근 24개)도 남아요.
+운영자 → 💾 저장·백업 탭에서 지금 영구 저장 중인지 확인할 수 있습니다.
+
+**백업 파일**: 운영자 → 💾 저장·백업 → "백업 파일 내려받기"로 전체 데이터를 파일 하나로 받아두고, 언제든 "전체 복원" 또는 "카드·카드팩만 불러오기"로 되살릴 수 있어요.
+
+(유료 대안: Render 유료 인스턴스에 Disk를 붙이고 `DATA_DIR`을 디스크 경로로 지정해도 됩니다.)
 
 ## 게임 흐름
 1. 가위바위보 → 이긴 사람이 선공, 카드도 먼저 배치
-2. 몬스터 레버 5번, 마법 레버 5번 → 내 덱에서 5장씩 뽑기
+2. 몬스터 소환 오브 5번, 마법 소환 오브 5번 → 내 덱에서 5장씩 뽑기
 3. 몬스터 3장 + 마법 2장을 필드에 배치, 나머지는 예비 카드
 4. 배틀: 마법(턴당 1회, 턴 안 넘어감) → 공격 또는 특수능력(턴 넘어감)
 5. 몬스터를 쓰러뜨리면 1점 (자폭도 상대 1점), 5점 먼저 내면 승리

@@ -42,7 +42,7 @@ export function palCanvas(n) {
 
 const fontsReady = (async () => {
   try {
-    await Promise.all([document.fonts.load('700 15px Pretendard'), document.fonts.load('400 10px Pretendard'), document.fonts.load('12px Galmuri11')]);
+    await Promise.all([document.fonts.load('700 15px Pretendard'), document.fonts.load('400 10px Pretendard')]);
   } catch (e) {}
 })();
 
@@ -325,12 +325,12 @@ async function drawCard(card, inst) {
       rr(g, CW / 2 - 30, CH - 36, 60, 20, 10); g.fillStyle = '#1f5f9a'; g.fill(); g.strokeStyle = '#9fd3ff'; g.lineWidth = 1.2; g.stroke();
       g.font = '800 11px Pretendard, sans-serif'; g.fillStyle = '#fff'; g.fillText(`🛡 ${inst.shield}`, CW / 2, CH - 25.5);
     } else {
-      g.font = '700 8px Galmuri11, Pretendard, sans-serif'; g.fillStyle = 'rgba(255,230,200,.45)'; g.fillText('HAPPY CARD', CW / 2, CH - 26);
+      g.font = '800 8px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,230,200,.45)'; g.fillText('HAPPY CARD', CW / 2, CH - 26);
     }
   } else {
     const lg3 = g.createLinearGradient(40, 0, CW - 40, 0); lg3.addColorStop(0, 'rgba(127,240,216,0)'); lg3.addColorStop(0.5, 'rgba(127,240,216,.8)'); lg3.addColorStop(1, 'rgba(127,240,216,0)');
     g.fillStyle = lg3; g.fillRect(40, CH - 18, CW - 80, 1);
-    g.font = '700 10px Galmuri11, Pretendard, sans-serif'; g.fillStyle = '#9ff7e4'; g.fillText('✦ MAGIC CARD ✦', CW / 2, CH - 25);
+    g.font = '900 10px Pretendard, sans-serif'; g.fillStyle = '#9ff7e4'; g.fillText('✦ MAGIC CARD ✦', CW / 2, CH - 25);
   }
   return c;
 }

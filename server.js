@@ -13,10 +13,9 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin1234';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const IMG_DIR = path.join(DATA_DIR, 'img');
-const BACKUP_DIR = path.join(DATA_DIR, 'backups');
-[DATA_DIR, IMG_DIR, BACKUP_DIR].forEach(d => fs.mkdirSync(d, { recursive: true }));
-const DB_FILE = path.join(DATA_DIR, 'db.json');
+const { createStorage } = require('./storage');
+const storage = createStorage({ dataDir: DATA_DIR, mongoUri: process.env.MONGODB_URI, mongoDbName: process.env.MONGODB_DB || 'happycard',
+  mongoClient: process.env.HC_TEST_MONGO ? require(process.env.HC_TEST_MONGO) : null });
 
 const RULES = {
   WIN_SCORE: 5, DRAW: 5, FIELD_M: 3, FIELD_G: 2,
@@ -141,32 +140,25 @@ const color = v => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : n
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const pick = a => a[Math.floor(Math.random() * a.length)];
 
-/* ---------- DB ---------- */
+/* ---------- DB (영구 저장소: storage.js) ---------- */
 let db = null;
-try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (e) { db = null; }
 let saveTimer = null;
-function writeNow() { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, DB_FILE); }
 function save(now) {
-  if (now) { clearTimeout(saveTimer); saveTimer = null; writeNow(); return; }
+  if (now) { clearTimeout(saveTimer); saveTimer = null; return storage.saveDb(db); }
   if (saveTimer) return;
-  saveTimer = setTimeout(() => { saveTimer = null; try { writeNow(); } catch (e) { console.error('save fail', e); } }, 1000);
+  saveTimer = setTimeout(() => { saveTimer = null; storage.saveDb(db); }, 800);
 }
-setInterval(() => {
-  try {
-    fs.writeFileSync(path.join(BACKUP_DIR, `db-${new Date().toISOString().replace(/[:.]/g, '-')}.json`), JSON.stringify(db));
-    const all = fs.readdirSync(BACKUP_DIR).filter(x => x.startsWith('db-')).sort();
-    while (all.length > 30) fs.unlinkSync(path.join(BACKUP_DIR, all.shift()));
-  } catch (e) { console.error('backup fail', e); }
-}, 10 * 60 * 1000);
+setInterval(() => { if (db) storage.backup(db); }, 30 * 60 * 1000);
 
-function saveDataUrl(dataUrl) {
+async function saveDataUrl(dataUrl) {
   if (typeof dataUrl !== 'string') return null;
+  if (dataUrl.startsWith('/img/')) return dataUrl;
   const m = /^data:image\/(png|jpeg|webp|gif);base64,(.+)$/.exec(dataUrl);
   if (!m) return null;
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > 8 * 1024 * 1024) return null;
   const name = `${Date.now()}_${rid(6)}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
-  fs.writeFileSync(path.join(IMG_DIR, name), buf);
+  await storage.saveImage(name, buf);
   return '/img/' + name;
 }
 function sanitizeHolo(list, holoData) {
@@ -179,7 +171,7 @@ function sanitizeHolo(list, holoData) {
       custom: '',
     };
     const data = holoData && holoData[i];
-    if (data) o.custom = saveDataUrl(data) || '';
+    if (typeof data === 'string' && data.startsWith('/img/')) o.custom = data;
     else if (typeof h.custom === 'string' && h.custom.startsWith('/img/')) o.custom = h.custom;
     if (o.pattern === 'custom' && !o.custom) o.pattern = 'rainbow';
     return o;
@@ -285,11 +277,9 @@ function seed() {
   P('기본 마법 팩', '마법 카드만 들어있는 기본 팩', ids.magic, '#2a7ab8', 100, 5);
   P('프리미엄 팩', '모든 카드가 섞인 팩. UR 확률 업!', [...ids.monster, ...ids.magic], '#c9a21a', 250, 5, { N: 40, R: 32, SR: 18, UR: 8, LR: 2 });
 }
-if (!db) { seed(); save(true); console.log('새 DB 생성 (기본 카드 시드)'); }
-
 /* ---------- 유저 ---------- */
 const tokenIndex = new Map();
-for (const u of Object.values(db.users)) for (const t of u.tokens || []) tokenIndex.set(t, u.id);
+function rebuildTokens() { tokenIndex.clear(); for (const u of Object.values(db.users)) for (const t of u.tokens || []) tokenIndex.set(t, u.id); }
 const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
 const userByToken = t => (t && tokenIndex.has(t) ? db.users[tokenIndex.get(t)] : null);
 function issueToken(u) {
@@ -309,8 +299,9 @@ function deckReady(u) { cleanDeck(u); return u.deck.monsters.length >= RULES.DEC
 
 /* ---------- 앱 ---------- */
 const app = express();
+app.use('/api/admin/import', express.json({ limit: '300mb' }));
 app.use(express.json({ limit: '30mb' }));
-app.use('/img', express.static(IMG_DIR, { maxAge: '7d' }));
+app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -337,14 +328,14 @@ app.post('/api/register', (req, res) => {
     (db.cards[id].type === 'monster' ? u.deck.monsters : u.deck.magics).push(id);
   }
   db.users[u.id] = u;
-  const token = issueToken(u); save();
+  const token = issueToken(u); save(true);
   res.json({ token, user: pubUser(u) });
 });
 app.post('/api/login', (req, res) => {
   const name = str(req.body.name, 12), pw = String(req.body.password || '');
   const u = Object.values(db.users).find(x => x.name.toLowerCase() === name.toLowerCase());
   if (!u || hashPw(pw, u.salt) !== u.hash) return bad(res, '닉네임 또는 비밀번호가 틀렸습니다');
-  const token = issueToken(u); save();
+  const token = issueToken(u); save(true);
   res.json({ token, user: pubUser(u) });
 });
 app.get('/api/me', auth, (req, res) => { cleanDeck(req.user); res.json({ user: pubUser(req.user) }); });
@@ -386,7 +377,7 @@ app.post('/api/packs/:id/open', auth, (req, res) => {
   if (!cards || !cards.length) return bad(res, '이 팩에서 나올 수 있는 카드가 없습니다 (매진)');
   u.coins -= pack.price;
   for (const id of cards) u.collection[id] = (u.collection[id] || 0) + 1;
-  save();
+  save(true);
   res.json({ cards, coins: u.coins, user: pubUser(u) });
 });
 app.post('/api/redeem', auth, (req, res) => {
@@ -396,7 +387,7 @@ app.post('/api/redeem', auth, (req, res) => {
   if (!c) return bad(res, '없는 쿠폰 코드입니다');
   if (u.redeemed.includes(c.id)) return bad(res, '이미 받은 쿠폰입니다');
   if (!giveCard(u, c.id, 1)) return bad(res, '이 한정판 카드는 모두 소진되었습니다');
-  u.redeemed.push(c.id); save();
+  u.redeemed.push(c.id); save(true);
   res.json({ card: c.id, user: pubUser(u) });
 });
 
@@ -406,14 +397,16 @@ app.post('/api/admin/login', (req, res) => {
   const t = rid(32); adminTokens.add(t); res.json({ adminToken: t });
 });
 app.get('/api/admin/cards', admin, (req, res) => res.json({ cards: Object.values(db.cards) }));
-app.post('/api/admin/card', admin, (req, res) => {
+app.post('/api/admin/card', admin, async (req, res) => {
   const body = req.body || {}, c = body.card || {};
+  body.holoData = await Promise.all((Array.isArray(body.holoData) ? body.holoData : []).slice(0, 2).map(d => (d ? saveDataUrl(d) : null)));
+  const newImg = body.imageData ? await saveDataUrl(body.imageData) : null;
   const old = c.id && db.cards[c.id] ? db.cards[c.id] : null;
   if (old && old.type !== (c.type === 'magic' ? 'magic' : 'monster')) {
     for (const u of Object.values(db.users)) { u.deck.monsters = u.deck.monsters.filter(x => x !== old.id); u.deck.magics = u.deck.magics.filter(x => x !== old.id); }
   }
   const card = sanitizeCard(c, old, body.holoData);
-  if (body.imageData) card.image = saveDataUrl(body.imageData) || card.image;
+  if (newImg) card.image = newImg;
   if (body.removeImage && !body.imageData) card.image = '';
   if (card.code && Object.values(db.cards).some(x => x.id !== card.id && x.code === card.code)) return bad(res, '같은 쿠폰 코드를 쓰는 카드가 이미 있습니다');
   db.cards[card.id] = card;
@@ -430,7 +423,7 @@ app.post('/api/admin/card', admin, (req, res) => {
     db.starter = db.starter.filter(x => x !== card.id);
     if (body.starter) db.starter.push(card.id);
   }
-  save();
+  await save(true);
   res.json({ card });
 });
 app.delete('/api/admin/card/:id', admin, (req, res) => {
@@ -444,7 +437,7 @@ app.delete('/api/admin/card/:id', admin, (req, res) => {
     u.deck.monsters = u.deck.monsters.filter(x => x !== id);
     u.deck.magics = u.deck.magics.filter(x => x !== id);
   }
-  save(); res.json({ ok: true });
+  save(true); res.json({ ok: true });
 });
 app.post('/api/admin/pack', admin, (req, res) => {
   const b = req.body || {}, old = b.id && db.packs[b.id];
@@ -452,27 +445,53 @@ app.post('/api/admin/pack', admin, (req, res) => {
   const pack = { id: old ? old.id : 'p_' + rid(8), name: str(b.name, 24) || '새 카드팩', desc: str(b.desc, 120), color: color(b.color) || '#8a5a2b',
     price: clampInt(b.price, 0, 100000, 100), size: clampInt(b.size, 1, 15, 5), rates,
     pool: (Array.isArray(b.pool) ? b.pool : []).filter(id => db.cards[id]), createdAt: old ? old.createdAt : Date.now() };
-  db.packs[pack.id] = pack; save(); res.json({ pack });
+  db.packs[pack.id] = pack; save(true); res.json({ pack });
 });
-app.delete('/api/admin/pack/:id', admin, (req, res) => { delete db.packs[req.params.id]; save(); res.json({ ok: true }); });
+app.delete('/api/admin/pack/:id', admin, (req, res) => { delete db.packs[req.params.id]; save(true); res.json({ ok: true }); });
 app.get('/api/admin/users', admin, (req, res) => {
   res.json({ users: Object.values(db.users).map(u => ({ id: u.id, name: u.name, coins: u.coins, wins: u.wins, losses: u.losses, cards: Object.values(u.collection).reduce((a, b) => a + b, 0) })) });
 });
 app.post('/api/admin/users/:id/coins', admin, (req, res) => {
   const u = db.users[req.params.id]; if (!u) return bad(res, '없는 유저');
-  u.coins = Math.max(0, u.coins + clampInt(req.body.amount, -1e7, 1e7, 0)); save(); res.json({ coins: u.coins });
+  u.coins = Math.max(0, u.coins + clampInt(req.body.amount, -1e7, 1e7, 0)); save(true); res.json({ coins: u.coins });
 });
 app.post('/api/admin/users/:id/card', admin, (req, res) => {
   const u = db.users[req.params.id]; const id = req.body.cardId;
   if (!u || !db.cards[id]) return bad(res, '유저나 카드가 없습니다');
   const n = giveCard(u, id, clampInt(req.body.count, 1, 99, 1));
   if (!n) return bad(res, '한정 수량이 모두 소진되었습니다');
-  save(); res.json({ ok: true, given: n });
+  save(true); res.json({ ok: true, given: n });
 });
 app.post('/api/admin/give-all', admin, (req, res) => {
   const id = req.body.cardId; if (!db.cards[id]) return bad(res, '없는 카드');
   let n = 0; for (const u of Object.values(db.users)) n += giveCard(u, id, 1);
-  save(); res.json({ given: n });
+  save(true); res.json({ given: n });
+});
+app.get('/api/admin/storage', admin, async (req, res) => {
+  const st = storage.status();
+  res.json({ ...st, cards: Object.keys(db.cards).length, users: Object.keys(db.users).length, packs: Object.keys(db.packs).length,
+    images: (await storage.listImages()).length, onRender: !!process.env.RENDER });
+});
+// 전체 데이터 백업 파일 (카드·팩·유저·그림 포함)
+app.get('/api/admin/export', admin, async (req, res) => {
+  await save(true);
+  const used = new Set();
+  for (const c of Object.values(db.cards)) { if (c.image) used.add(c.image); for (const h of c.holo || []) if (h.custom) used.add(h.custom); }
+  const images = {};
+  for (const url of used) { const name = url.replace('/img/', ''); const buf = await storage.loadImage(name); if (buf) images[name] = buf.toString('base64'); }
+  res.set('Content-Disposition', `attachment; filename="happy-card-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json({ app: 'happy-card', version: 1, exportedAt: Date.now(), db, images });
+});
+app.post('/api/admin/import', admin, async (req, res) => {
+  const b = req.body || {};
+  if (b.app !== 'happy-card' || !b.db || !b.db.cards || !b.db.users) return bad(res, '해피 카드 백업 파일이 아닙니다');
+  const mode = req.query.mode === 'cards' ? 'cards' : 'all';
+  for (const [name, b64] of Object.entries(b.images || {})) if (/^[\w.-]+$/.test(name)) await storage.saveImage(name, Buffer.from(b64, 'base64'));
+  await storage.backup(db);
+  if (mode === 'all') { db = b.db; db.starter = db.starter || []; db.packs = db.packs || {}; rebuildTokens(); }
+  else { Object.assign(db.cards, b.db.cards); Object.assign(db.packs, b.db.packs || {}); }
+  await save(true);
+  res.json({ ok: true, cards: Object.keys(db.cards).length, users: Object.keys(db.users).length });
 });
 app.get('/api/admin/starter', admin, (req, res) => res.json({ starter: db.starter }));
 
@@ -1059,6 +1078,18 @@ io.on('connection', socket => {
   });
 });
 
-process.on('SIGTERM', () => { try { save(true); } catch (e) {} process.exit(0); });
-process.on('SIGINT', () => { try { save(true); } catch (e) {} process.exit(0); });
-server.listen(PORT, () => console.log(`HAPPY CARD 서버 실행: http://localhost:${PORT}  (운영자 비번: ${process.env.ADMIN_PASSWORD ? '환경변수' : '기본값 admin1234'})`));
+async function shutdown() { try { clearTimeout(saveTimer); if (db) await storage.saveDb(db); await storage.close(); } catch (e) {} process.exit(0); }
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+async function start() {
+  await storage.init();
+  db = await storage.loadDb();
+  if (!db) { seed(); await storage.saveDb(db); console.log('새 DB 생성 (기본 카드 시드)'); }
+  db.users = db.users || {}; db.cards = db.cards || {}; db.packs = db.packs || {}; db.starter = db.starter || [];
+  rebuildTokens();
+  console.log(`카드 ${Object.keys(db.cards).length}종 · 유저 ${Object.keys(db.users).length}명 · 카드팩 ${Object.keys(db.packs).length}개 불러옴`);
+  server.listen(PORT, () => console.log(`HAPPY CARD 서버 실행: http://localhost:${PORT}  (운영자 비번: ${process.env.ADMIN_PASSWORD ? '환경변수' : '기본값 admin1234'})`));
+}
+if (require.main === module) start().catch(e => { console.error('시작 실패', e); process.exit(1); });
+module.exports = { start, storage };

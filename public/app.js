@@ -143,7 +143,7 @@ function onState(v, fx) {
 function banner(text) {
   const b = $('#big-banner'); b.textContent = text; b.classList.remove('go'); void b.offsetWidth; b.classList.add('go');
 }
-const PHASE_BANNER = { rps: '가위바위보!', draw: '레버를 당겨라!', place: '카드 배치', battle: '⚔ 배틀 시작!' };
+const PHASE_BANNER = { rps: '가위바위보!', draw: '카드 소환!', place: '카드 배치', battle: '⚔ 배틀 시작!' };
 const RPS_E = { r: '✊', p: '🖐️', s: '✌️' };
 
 function renderHud(v) {
@@ -200,11 +200,11 @@ function renderPhasePanel(v) {
       toast(`가위바위보 ${RPS_E[v.rpsLast.choices[myIdx]]} vs ${RPS_E[v.rpsLast.choices[1 - myIdx]]} — ${win ? '승리! 내가 선공' : '패배… 상대가 선공'}`);
     }
     const dm = me.drawnM.length, dg = me.drawnG.length, N = CS.META.rules.DRAW;
-    pp.append(h('div', { class: 'pt px' }, '레버를 당겨 카드를 뽑으세요'),
-      h('div', { class: 'ps' }, `선공: ${v.first === myIdx ? '나' : '상대'} · 3D 필드 오른쪽의 레버를 눌러도 됩니다`),
+    pp.append(h('div', { class: 'pt px' }, '소환 오브를 눌러 카드를 뽑으세요'),
+      h('div', { class: 'ps' }, `선공: ${v.first === myIdx ? '나' : '상대'} · 테이블 오른쪽의 빛나는 오브를 눌러도 됩니다`),
       h('div', { class: 'row' },
-        h('button', { class: 'danger', disabled: dm >= N, onclick: () => pull('m') }, `⚔ 몬스터 레버 ${dm}/${N}`),
-        h('button', { class: 'teal', disabled: dg >= N, onclick: () => pull('g') }, `✦ 마법 레버 ${dg}/${N}`),
+        h('button', { class: 'danger', disabled: dm >= N, onclick: () => pull('m') }, `⚔ 몬스터 소환 ${dm}/${N}`),
+        h('button', { class: 'teal', disabled: dg >= N, onclick: () => pull('g') }, `✦ 마법 소환 ${dg}/${N}`),
         h('button', { class: 'ghost', disabled: dm >= N && dg >= N, onclick: autoPull }, '⚡ 한번에')),
       h('div', { class: 'ps dim' }, `상대: 몬스터 ${op.drawnM}/${N} · 마법 ${op.drawnG}/${N}`));
   } else if (v.phase === 'place') {
@@ -335,7 +335,7 @@ function clearSel() {
 function findInst(side, kind, slot) { const s = view.sides[side]; return s && s.field[kind][slot]; }
 function onBoardPick(hit) {
   const v = view; if (!v || !v.sides || !v.sides.length) return;
-  if (hit && hit.lever) { if (v.phase === 'draw' && hit.side === myIdx) pull(hit.lever); else if (v.phase === 'draw') toast('상대의 레버입니다'); return; }
+  if (hit && hit.lever) { if (v.phase === 'draw' && hit.side === myIdx) pull(hit.lever); else if (v.phase === 'draw') toast('상대의 소환 오브입니다'); return; }
   if (!hit || !hit.iid) { clearSel(); return; }
   if (targeting) {
     const ok = (targeting.want === 'enemy' ? (hit.side !== myIdx && hit.kind === 'm') : (hit.side === myIdx && hit.kind === 'm')) && targeting.slots.includes(hit.slot);
@@ -639,8 +639,10 @@ async function renderAdmin() {
   if (!adminToken) return;
   if (adTab === 'edit') renderEditor();
   else if (adTab === 'cards') renderCardList();
-  else if (adTab === 'packs') renderPacks();
-  else renderUsers();
+  else if (adTab === 'packs') await renderPacks();
+  else if (adTab === 'data') await renderData();
+  else await renderUsers();
+  if (adTab !== 'data') storageWarn();
 }
 
 const holoDefault = (i) => ({ on: false, pattern: i ? 'sparkle' : 'rainbow', palette: i ? 'gold' : 'rainbow', intensity: 0.7, area: i ? 'art' : 'all', custom: '', customData: null });
@@ -901,6 +903,61 @@ async function renderPacks() {
       P.id ? h('button', { class: 'danger', onclick: async () => { if (!confirm(`[${P.name}] 카드팩을 삭제할까요?`)) return; try { await api('/api/admin/pack/' + P.id, { method: 'DELETE' }); adPack = null; renderPacks(); } catch (e) { adminErr(e); } } }, '삭제') : ''));
   }
   b.append(h('div', { class: 'ad-split' }, list, form));
+}
+async function storageWarn() {
+  try {
+    const st = await api('/api/admin/storage');
+    $$('.store-warn').forEach(x => x.remove());
+    if (!st.persistent) $('#ad-body').prepend(h('div', { class: 'store-warn' }, '⚠️ 지금은 서버 디스크에만 저장 중이라, Render 무료 플랜에서는 서버가 재시작되면 만든 카드가 사라질 수 있어요. ',
+      h('button', { class: 'sm gold', onclick: () => { adTab = 'data'; renderAdmin(); } }, '영구 저장 설정 보기')));
+  } catch (e) {}
+}
+async function renderData() {
+  const b = $('#ad-body'); b.innerHTML = '';
+  let st; try { st = await api('/api/admin/storage'); } catch (e) { return adminErr(e); }
+  const ok = st.persistent;
+  b.append(h('div', { class: 'data-card ' + (ok ? 'ok' : 'bad') },
+    h('div', { class: 'data-big' }, ok ? '✅ 영구 저장 중' : '⚠️ 임시 저장 중'),
+    h('div', {}, st.mode === 'mongo' ? 'MongoDB 데이터베이스에 저장하고 있어요. 서버가 재시작·재배포돼도 카드·카드팩·유저·그림이 그대로 남습니다.'
+      : '서버 디스크에 저장하고 있어요. Render 무료 플랜은 재시작·재배포 때 디스크가 초기화되어 데이터가 사라집니다.'),
+    st.lastError ? h('div', { class: 'small', style: 'color:#ff8a7a' }, st.lastError) : '',
+    h('div', { class: 'data-stats' }, ...[['카드', st.cards], ['카드팩', st.packs], ['유저', st.users], ['그림', st.images]].map(([k, v]) => h('div', {}, h('b', {}, v), h('span', {}, k))))));
+  if (!ok) b.append(h('div', { class: 'panel', style: 'padding:16px;margin:14px 0;display:flex;flex-direction:column;gap:6px' },
+    h('h3', { style: 'margin:0' }, '무료로 영구 저장 켜는 법 (MongoDB Atlas)'),
+    h('ol', { class: 'steps' },
+      h('li', {}, 'mongodb.com/atlas 에 가입 → 무료(M0) 클러스터 만들기'),
+      h('li', {}, 'Database Access에서 사용자(아이디·비밀번호) 만들기'),
+      h('li', {}, 'Network Access에서 0.0.0.0/0 (모든 곳 허용) 추가'),
+      h('li', {}, 'Connect → Drivers 에서 mongodb+srv://… 로 시작하는 주소 복사 (<password> 자리에 비밀번호 넣기)'),
+      h('li', {}, 'Render 대시보드 → 이 서비스 → Environment → MONGODB_URI 에 그 주소 붙여넣고 저장 (자동 재시작)')),
+    h('div', { class: 'small dim' }, '연결되면 지금 디스크에 있는 데이터가 자동으로 옮겨집니다. 그래도 연결 전에 아래 백업 파일을 한 번 받아두세요.')));
+  b.append(h('div', { class: 'panel', style: 'padding:16px;margin-top:14px;display:flex;flex-direction:column;gap:10px' },
+    h('h3', { style: 'margin:0' }, '백업 파일'),
+    h('div', { class: 'small dim' }, '카드·카드팩·유저·그림을 파일 하나로 내려받아 보관하고, 언제든 다시 불러올 수 있어요. 다른 서버로 옮길 때도 써요.'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'gold', onclick: async () => {
+        toast('백업 파일 만드는 중…');
+        const r = await fetch('/api/admin/export', { headers: { 'x-admin': adminToken } });
+        if (!r.ok) return toast('백업 실패', true);
+        const blob = await r.blob(), url = URL.createObjectURL(blob);
+        const a2 = h('a', { href: url, download: `happy-card-backup-${new Date().toISOString().slice(0, 10)}.json` }); document.body.append(a2); a2.click(); a2.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      } }, '⬇️ 백업 파일 내려받기'),
+      importBtn('cards', '⬆️ 카드·카드팩만 불러오기', ''),
+      importBtn('all', '⬆️ 전체 복원 (유저 포함, 현재 데이터 덮어쓰기)', 'danger'))));
+}
+function importBtn(mode, label, cls) {
+  const f = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async e => {
+    const file = e.target.files[0]; if (!file) return;
+    if (mode === 'all' && !confirm('현재 서버의 모든 카드·카드팩·유저를 백업 파일 내용으로 바꿉니다. 지금 데이터는 서버 백업에 한 번 저장됩니다. 계속할까요?')) return;
+    try {
+      toast('불러오는 중…');
+      const r = await fetch('/api/admin/import?mode=' + mode, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin': adminToken }, body: await file.text() });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || '실패');
+      await loadCards(); await adminLoad(); toast(`복원 완료 — 카드 ${j.cards}종, 유저 ${j.users}명`); renderData();
+    } catch (err) { toast(err.message, true); }
+  } });
+  return h('span', {}, h('button', { class: cls, onclick: () => f.click() }, label), f);
 }
 async function renderUsers() {
   const b = $('#ad-body'); b.innerHTML = '';
