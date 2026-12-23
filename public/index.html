@@ -36,7 +36,7 @@
   <section id="scr-menu" class="screen">
     <div class="topbar panel">
       <div class="tb-user"><span id="tb-name"></span><span id="tb-rec" class="dim"></span></div>
-      <div class="tb-right"><span class="coins" id="tb-coins">💰 0</span><button class="ghost sm hidden" id="btn-glink">G 구글 연결</button><button class="ghost sm" id="btn-q">그래픽: 높음</button><button class="ghost sm" id="btn-mute">🔊</button><button class="ghost sm" id="btn-logout">로그아웃</button></div>
+      <div class="tb-right"><span class="coins" id="tb-coins">💰 0</span><span class="coins tix" id="tb-tix" title="팩 교환권">🎫 0</span><button class="ghost sm hidden" id="btn-glink">G 구글 연결</button><button class="ghost sm" id="btn-q">그래픽: 높음</button><button class="ghost sm" id="btn-mute">🔊</button><button class="ghost sm" id="btn-logout">로그아웃</button></div>
     </div>
     <div class="menu-col">
       <div class="logo px">HAPPY CARD</div>
@@ -45,8 +45,15 @@
       <button class="mbtn gold" id="m-battle">⚔ 대전하기</button>
       <button class="mbtn" id="m-shop">🎁 카드팩 뽑기</button>
       <button class="mbtn" id="m-coll">📚 컬렉션 · 덱 편집</button>
-      <button class="mbtn" id="m-coupon">🎟️ 쿠폰 · 한정판 받기</button>
-      <button class="mbtn" id="m-rules">📜 게임 규칙</button>
+      <div class="mrow">
+        <button class="mbtn half" id="m-market">🏪 거래소 · 거래</button>
+        <button class="mbtn half" id="m-tour">🏆 토너먼트</button>
+      </div>
+      <button class="mbtn" id="m-ach">🎖️ 출석 · 업적 · 칭호 <i class="dot hidden" id="ach-dot"></i></button>
+      <div class="mrow">
+        <button class="mbtn half" id="m-coupon">🎟️ 쿠폰</button>
+        <button class="mbtn half" id="m-rules">📜 규칙</button>
+      </div>
       <button class="mbtn ghost" id="m-admin">🔐 운영자</button>
     </div>
   </section>
@@ -86,7 +93,7 @@
   <section id="scr-coll" class="screen">
     <div class="page panel">
       <div class="page-h"><h2 class="px">📚 컬렉션 · 덱</h2>
-        <div class="tabs" id="cl-filter"><button data-f="all" class="on">전체</button><button data-f="monster">몬스터</button><button data-f="magic">마법</button></div>
+        <div class="tabs" id="cl-filter"><button data-f="all" class="on">전체</button><button data-f="monster">몬스터</button><button data-f="magic">마법</button><button data-f="trap">함정</button><button data-f="special">✦ 특별</button></div>
         <button class="ghost" data-back>← 메뉴</button></div>
       <div class="page-b split">
         <div class="split-l"><div class="dim small">카드를 클릭하면 덱에 추가 · 우클릭(길게 누르기)으로 자세히 보기</div><div id="cl-grid" class="grid"></div></div>
@@ -102,11 +109,35 @@
     </div>
   </section>
 
+  <!-- 거래소 -->
+  <section id="scr-market" class="screen">
+    <div class="page panel">
+      <div class="page-h"><h2 class="px">🏪 거래소</h2>
+        <div class="tabs" id="mk-tabs"><button data-t="buy" class="on">구매</button><button data-t="sell">내 판매</button><button data-t="trade">🤝 1:1 거래</button><button data-t="players">👥 바인더 구경</button></div>
+        <span class="coins mk-coins"></span><button class="ghost" data-back>← 메뉴</button></div>
+      <div class="page-b" id="mk-body"></div>
+    </div>
+  </section>
+  <!-- 토너먼트 -->
+  <section id="scr-tour" class="screen">
+    <div class="page panel">
+      <div class="page-h"><h2 class="px">🏆 토너먼트</h2><button class="ghost" data-back>← 메뉴</button></div>
+      <div class="page-b" id="tr-body"></div>
+    </div>
+  </section>
+  <!-- 출석 · 업적 -->
+  <section id="scr-ach" class="screen">
+    <div class="page panel">
+      <div class="page-h"><h2 class="px">🎖️ 출석 · 업적 · 칭호</h2><button class="ghost" data-back>← 메뉴</button></div>
+      <div class="page-b" id="ac-body"></div>
+    </div>
+  </section>
+
   <!-- 운영자 -->
   <section id="scr-admin" class="screen">
     <div class="page panel">
       <div class="page-h"><h2 class="px">🔐 운영자</h2>
-        <div class="tabs" id="ad-tabs"><button data-t="edit" class="on">카드 제작</button><button data-t="cards">카드 목록</button><button data-t="packs">카드팩</button><button data-t="users">유저</button><button data-t="data">💾 저장·백업</button></div>
+        <div class="tabs" id="ad-tabs"><button data-t="edit" class="on">카드 제작</button><button data-t="cards">카드 목록</button><button data-t="packs">카드팩</button><button data-t="users">유저</button><button data-t="tour">🏆 토너먼트</button><button data-t="data">💾 저장·백업</button></div>
         <button class="ghost" data-back>← 메뉴</button></div>
       <div class="page-b" id="ad-body"></div>
     </div>
@@ -132,6 +163,7 @@
     </div>
     <div id="log-panel" class="hud-i panel hidden"></div>
     <div id="big-banner" class="px"></div>
+    <div id="fx-layer"></div>
     <div id="hover-card" class="hidden"></div>
     <div id="over-panel" class="hud-i panel hidden"></div>
   </section>

@@ -42,6 +42,15 @@ export function sfx(name) {
       case 'rare': [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, 0.5, 'sine', 0.08, 0, i * 0.06)); noise(0.6, 0.12, 6000, 'highpass', 0.1); break;
       case 'win': [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.3, 'triangle', 0.15, 0, i * 0.12)); break;
       case 'lose': [392, 349, 311, 262].forEach((f, i) => tone(f, 0.35, 'triangle', 0.13, 0, i * 0.18)); break;
+      case 'whoosh': noise(0.22, 0.5, 2600, 'bandpass'); tone(300, 0.18, 'sine', 0.06, 900); break;
+      case 'slam': noise(0.12, 1.0, 1800); tone(90, 0.35, 'sine', 0.5, 38); tone(180, 0.12, 'square', 0.12, 60); noise(0.3, 0.25, 400, 'lowpass', 0.03); break;
+      case 'crit': noise(0.1, 1, 3000); tone(1400, 0.25, 'square', 0.08, 2400); tone(70, 0.5, 'sine', 0.55, 30); [1568, 2093].forEach((f, i) => tone(f, 0.2, 'triangle', 0.07, 0, 0.05 + i * 0.05)); break;
+      case 'shatter': noise(0.5, 0.7, 5000, 'highpass'); noise(0.25, 0.8, 900); tone(80, 0.6, 'sine', 0.5, 30); for (let i = 0; i < 6; i++) tone(2000 + Math.random() * 3000, 0.08, 'triangle', 0.05, 0, 0.03 + i * 0.04); break;
+      case 'trap': [880, 660, 880, 660].forEach((f, i) => tone(f, 0.11, 'square', 0.09, 0, i * 0.11)); noise(0.5, 0.35, 700, 'lowpass', 0.45); tone(55, 0.7, 'sawtooth', 0.25, 30, 0.45); break;
+      case 'negate': tone(1200, 0.3, 'square', 0.08, 200); noise(0.25, 0.5, 1500, 'bandpass'); tone(100, 0.3, 'sine', 0.35, 50); break;
+      case 'cutin': noise(0.18, 0.55, 4000, 'highpass'); tone(500, 0.2, 'sawtooth', 0.08, 1500); tone(1500, 0.3, 'triangle', 0.06, 0, 0.12); break;
+      case 'ko': tone(60, 0.8, 'sine', 0.6, 25); noise(0.6, 0.5, 600); [392, 330, 262].forEach((f, i) => tone(f, 0.25, 'sawtooth', 0.08, 0, 0.1 + i * 0.09)); break;
+      case 'fanfare': [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => tone(f, 0.45, 'triangle', 0.12, 0, i * 0.09)); noise(1, 0.15, 7000, 'highpass', 0.4); break;
       case 'coin': tone(988, 0.08, 'square', 0.08); tone(1319, 0.25, 'square', 0.08, 0, 0.08); break;
     }
   } catch (e) {}

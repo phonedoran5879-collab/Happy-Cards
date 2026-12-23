@@ -23,6 +23,8 @@ let mouse = { x: 0, y: 0 }, hovered = null, sun;
 const handlers = { pick: null, context: null, hover: null };
 let targets = new Set(), selectedIid = null;
 let camT = 0, camBlend = 0, zoom = 1, dust, emblem, grade, camShake = 0, flash = 0, shaft, motes, sweep;
+let hitstopUntil = 0, fovKick = 0, aberr = 0, impactLight, slashT, flashCol = new THREE.Color(1, 0.9, 0.8);
+const camPunch = new THREE.Vector3();
 const GAME_CAM = new THREE.Vector3(0, 6.3, 5.4);
 const FLOOR_Y = -2.8;
 const UI_FONT = 'Pretendard, "Apple SD Gothic Neo", sans-serif';
@@ -308,7 +310,7 @@ function setHolo(m, card) {
     maskTex(l).then(t => { u['m' + s].value = t; });
   });
 }
-function disposeCard(m) { scene.remove(m); shaderMats.delete(m.material); m.material.dispose(); m.userData.glow.material.dispose(); m.userData.blob.material.dispose(); if (m.userData.aura) m.userData.aura.material.dispose(); }
+function disposeCard(m) { if (m.userData.fxPts) { m.userData.fxPts.geometry.dispose(); m.userData.fxPts.material.dispose(); } scene.remove(m); shaderMats.delete(m.material); m.material.dispose(); m.userData.glow.material.dispose(); m.userData.blob.material.dispose(); if (m.userData.aura) m.userData.aura.material.dispose(); }
 
 /* ---------------- 재질 ---------------- */
 const M = {};
@@ -588,6 +590,8 @@ export function init(canvas) {
   const warm = new THREE.DirectionalLight('#ffb070', 0.3); warm.position.set(8, 4, 8); scene.add(warm);
   const rimL = new THREE.DirectionalLight('#9fc4ff', 0.55); rimL.position.set(0, 5, -12); scene.add(rimL);
   buildRoom(); buildTable(); buildBoard(); buildDecor(); buildAtmosphere();
+  impactLight = new THREE.PointLight('#ffd0a0', 0, 7, 1.6); impactLight.position.set(0, 1, 0); scene.add(impactLight);
+  slashT = slashTex();
 
   // 후처리도 계단현상 없게: 멀티샘플 렌더타깃
   const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: quality === 'high' ? 4 : 2 });
@@ -605,14 +609,18 @@ export function init(canvas) {
 }
 // 시네마틱 마감: 비네트 · 색수차 · 필름 그레인 · 색보정 · 화면 번쩍임
 const GRADE = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, flash: { value: 0 }, res: { value: new THREE.Vector2(1, 1) } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, flash: { value: 0 }, ab: { value: 0 }, fcol: { value: new THREE.Color(1, 0.9, 0.8) }, res: { value: new THREE.Vector2(1, 1) } },
   vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float time,flash; uniform vec2 res; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float time,flash,ab; uniform vec3 fcol; uniform vec2 res; varying vec2 vUv;
   float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
   void main(){
     vec2 c=vUv-.5; float r=dot(c,c);
-    vec2 off=c*r*.012;
+    vec2 off=c*r*.012+c*ab*.035;
     vec3 col=vec3(texture2D(tDiffuse,vUv+off).r, texture2D(tDiffuse,vUv).g, texture2D(tDiffuse,vUv-off).b);
+    if(ab>.02){ // 타격 순간 방사형 줌 블러
+      vec3 zb=vec3(0.); for(int i=1;i<6;i++){ float k=float(i)*.012*ab; zb+=texture2D(tDiffuse,vUv-c*k).rgb; }
+      col=mix(col,zb/5.,clamp(ab*.6,0.,.7));
+    }
     // 따뜻한 하이라이트 · 차가운 그림자
     float l=dot(col,vec3(.299,.587,.114));
     col=mix(col*vec3(.92,.98,1.08), col*vec3(1.06,1.0,.92), smoothstep(.15,.75,l));
@@ -620,14 +628,14 @@ const GRADE = {
     col=(col-.5)*1.05+.5;
     col*=1.-r*.85;
     col+=(h(vUv*res+fract(time*13.))-.5)*.022;
-    col+=flash*vec3(1.,.9,.8);
+    col+=flash*fcol;
     gl_FragColor=vec4(clamp(col,0.,1.),1.);
   }`,
 };
 function onResize() {
   const w = window.innerWidth, h = window.innerHeight;
   R.setSize(w, h); cam.aspect = w / h;
-  cam.fov = cam.aspect < 0.8 ? 72 : cam.aspect < 1.2 ? 60 : 48;
+  cam.fov = cam.userData.fov0 = cam.aspect < 0.8 ? 72 : cam.aspect < 1.2 ? 60 : 48;
   cam.updateProjectionMatrix();
   if (composer) { composer.setPixelRatio(R.getPixelRatio()); composer.setSize(w, h); }
   if (bloom) bloom.resolution.set(w / 2, h / 2);
@@ -643,7 +651,10 @@ function tween(dur, fn, ease = easeOut, done) { tweens.push({ t0: performance.no
 const tmpV = new THREE.Vector3();
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const rawMs = now - last;
+  const frozen = now < hitstopUntil;
+  if (frozen) for (const tw of tweens) tw.t0 += rawMs; // 타격 순간 시간이 멈춤
+  const dt = frozen ? 0 : Math.min(0.05, rawMs / 1000); last = now;
   const t = now / 1000;
   for (let i = tweens.length - 1; i >= 0; i--) {
     const tw = tweens[i], k = Math.min(1, (now - tw.t0) / tw.dur);
@@ -687,9 +698,10 @@ function loop(now) {
     });
     p.needsUpdate = true;
   }
-  for (const [, m] of cardMeshes) if (m.userData.aura) m.userData.aura.material.opacity = 0.22 + 0.12 * Math.sin(t * 2 + m.position.x);
-  if (grade) { grade.uniforms.time.value = t; grade.uniforms.flash.value = flash; }
-  flash *= 0.86; camShake *= 0.88;
+  for (const [, m] of cardMeshes) { if (m.userData.aura) m.userData.aura.material.opacity = 0.22 + 0.12 * Math.sin(t * 2 + m.position.x); tickCardFx(m, t); }
+  if (grade) { grade.uniforms.time.value = t; grade.uniforms.flash.value = flash; grade.uniforms.ab.value = aberr; grade.uniforms.fcol.value.copy(flashCol); }
+  if (!frozen) { flash *= 0.86; camShake *= 0.88; aberr *= 0.88; fovKick *= 0.86; }
+  if (impactLight && impactLight.intensity > 0.05) impactLight.intensity *= 0.86; else if (impactLight) impactLight.intensity = 0;
   for (const [iid, m] of cardMeshes) {
     const u = m.material.uniforms, hv = hovered === m && !m.userData.busy;
     u.hl.value += ((hv ? 1 : 0) - u.hl.value) * 0.25;
@@ -709,6 +721,8 @@ function loop(now) {
   const game = new THREE.Vector3(mouse.x * 0.45, gh * zoom, gz * zoom + mouse.y * 0.25);
   cam.position.copy(orbit.lerp(game, camBlend));
   if (camShake > 0.002) cam.position.add(new THREE.Vector3((Math.random() - 0.5) * camShake, (Math.random() - 0.5) * camShake, (Math.random() - 0.5) * camShake));
+  cam.position.add(camPunch); if (!frozen) camPunch.multiplyScalar(0.82);
+  if (cam.userData.fov0) { const f = cam.userData.fov0 - fovKick; if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); } }
   tmpV.set(0, 0, camBlend * 0.75); cam.lookAt(tmpV);
   if (quality === 'low') R.render(scene, cam); else composer.render();
 }
@@ -766,6 +780,7 @@ export function setSelected(iid) { selectedIid = iid || null; }
 
 /* ---------------- 보드 동기화 ---------------- */
 function placeCard(inst, kind, side, slot, quiet) {
+  if (inst.hidden) return placeHidden(inst, kind, side, slot, quiet);
   const card = CS.CARDS.get(inst.cardId) || { id: inst.cardId, name: '삭제된 카드', type: kind === 'm' ? 'monster' : 'magic', rarity: 'N', emoji: '❔', bg: '#444444', hp: inst.hp || 1, atk: 0, traits: [] };
   const sgn = side === me ? 1 : -1, pos = slotPos(kind, sgn, slot);
   let m = cardMeshes.get(inst.iid);
@@ -781,12 +796,15 @@ function placeCard(inst, kind, side, slot, quiet) {
     const from = m.position.clone(); m.userData.base = pos.clone(); m.userData.busy = true;
     tween(350, k => { m.position.lerpVectors(from, pos, k); m.position.y += Math.sin(k * Math.PI) * 0.4; }, easeIO, () => { m.userData.busy = false; });
   }
-  Object.assign(m.userData, { kind, side, slot, iid: inst.iid, cardId: inst.cardId });
+  Object.assign(m.userData, { kind, side, slot, iid: inst.iid, cardId: inst.cardId, trap: !!inst.trap, variant: inst.variant || '' });
   m.material.uniforms.ghost.value = inst.st && inst.st.stealth ? 1 : 0;
-  const key = cardKey(card, kind === 'm' ? inst : null);
+  if (inst.trap) { m.material.uniforms.rim.value = 0.55; m.material.uniforms.rimCol.value.set('#ff4fa0'); }
+  const vcard = applyVariant(card, inst.variant);
+  const key = cardKey(vcard, kind === 'm' ? inst : null) + '|' + (inst.variant || '');
   if (m.userData.key !== key) {
-    m.userData.key = key;
-    renderCard(card, kind === 'm' ? inst : null).then(cv => {
+    m.userData.key = key; if (inst.variant) setHolo(m, vcard);
+    setCardFx(m, vcard.fx);
+    renderCard(vcard, kind === 'm' ? inst : null).then(cv => {
       if (m.userData.key !== key) return;
       const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = R.capabilities.getMaxAnisotropy();
       t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -794,6 +812,57 @@ function placeCard(inst, kind, side, slot, quiet) {
       if (old && old !== backT) old.dispose();
     });
   }
+}
+// 상대 함정: 카드 정보 없이 뒷면으로 세트
+function placeHidden(inst, kind, side, slot, quiet) {
+  const sgn = side === me ? 1 : -1, pos = slotPos(kind, sgn, slot);
+  let m = cardMeshes.get(inst.iid);
+  if (!m) {
+    m = makeCardMesh(null); cardMeshes.set(inst.iid, m);
+    m.userData.base = pos.clone(); m.userData.busy = true;
+    m.position.set(pos.x, pos.y + 2, pos.z); m.rotation.y = Math.PI + (Math.random() - 0.5) * 0.6;
+    const r0 = m.rotation.y;
+    tween(420, k => { m.position.y = pos.y + 2 * (1 - k); m.rotation.y = Math.PI + (r0 - Math.PI) * (1 - k); }, easeIn, () => {
+      m.userData.busy = false; if (!quiet) { sfx('place'); dust1(pos); burst(pos, '#ff4fa0', 18, 1.2, 0.07, 1); }
+    });
+    m.material.uniforms.rim.value = 0.25; m.material.uniforms.rimCol.value.set('#b04fff');
+  }
+  Object.assign(m.userData, { kind, side, slot, iid: inst.iid, cardId: null, hidden: true, key: 'hidden' });
+}
+// 같은 카드의 한정·특별 일러스트(바리에이션) 적용
+export function applyVariant(card, vid) {
+  if (!vid || !card || !card.variants) return card;
+  const v = card.variants.find(x => x.id === vid); if (!v) return card;
+  return { ...card, id: card.id + '~' + v.id, image: v.image || card.image, holo: v.holo && v.holo.length ? v.holo : card.holo, frame: v.frame || card.frame, fx: v.fx || card.fx, bg: v.bg || card.bg, variantName: v.name };
+}
+// 카드 위에 떠다니는 이펙트 (불꽃·벚꽃·번개 …)
+const CARD_FX = { sparkle: ['#fff6c0', 1.2, 0.05], flame: ['#ff7a2a', -2.2, 0.08], frost: ['#a8e8ff', 0.3, 0.06], thunder: ['#bfa8ff', 0, 0.09], sakura: ['#ffb3d1', 0.6, 0.07], void: ['#9a4aff', -0.6, 0.09], gold: ['#ffd75e', 0.9, 0.06], rainbow: ['#ffffff', 0.8, 0.07] };
+function setCardFx(m, kind) {
+  if (m.userData.fxKind === kind) return;
+  if (m.userData.fxPts) { m.remove(m.userData.fxPts); m.userData.fxPts.geometry.dispose(); m.userData.fxPts.material.dispose(); m.userData.fxPts = null; }
+  m.userData.fxKind = kind;
+  const d = CARD_FX[kind]; if (!d) return;
+  const n = 26, geo = new THREE.BufferGeometry(), arr = new Float32Array(n * 3), seed = [];
+  for (let i = 0; i < n; i++) seed.push({ x: (Math.random() - 0.5) * CARD_W * 1.1, z: (Math.random() - 0.5) * CARD_H * 1.1, ph: Math.random(), sp: 0.4 + Math.random() * 0.6 });
+  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: glowT, color: d[0], size: d[2], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, vertexColors: false }));
+  pts.userData = { seed, kind, d }; m.add(pts); m.userData.fxPts = pts;
+}
+function tickCardFx(m, t) {
+  const pts = m.userData.fxPts; if (!pts) return;
+  const p = pts.geometry.attributes.position, { seed, kind } = pts.userData;
+  seed.forEach((s, i) => {
+    const k = (t * s.sp * 0.5 + s.ph) % 1;
+    let x = s.x, y = 0.02 + k * 0.45, z = s.z;
+    if (kind === 'flame') { y = 0.02 + k * 0.5; x += Math.sin(t * 6 + i) * 0.02 * k; }
+    else if (kind === 'sakura') { x += Math.sin(t * 1.5 + i) * 0.12 * k; z += k * 0.2; y = 0.5 - k * 0.45; }
+    else if (kind === 'thunder') { y = 0.03; x = s.x + (Math.random() - 0.5) * 0.04; z = s.z + (Math.random() - 0.5) * 0.04; }
+    else if (kind === 'void') { const a = t * 1.2 + i; x = Math.cos(a) * 0.45 * (1 - k * 0.6); z = Math.sin(a) * 0.55 * (1 - k * 0.6); y = 0.05 + k * 0.1; }
+    p.setXYZ(i, x, y, z);
+  });
+  p.needsUpdate = true;
+  if (kind === 'rainbow') pts.material.color.setHSL((t * 0.2) % 1, 1, 0.7);
+  if (kind === 'thunder') pts.material.opacity = Math.random() < 0.15 ? 1 : 0.25;
 }
 function setStack(sgn, k, n) {
   const st = stacks[`${sgn}|${k}`]; if (!st) return;
@@ -868,6 +937,72 @@ function shock(pos, color = '#fff0c0', size = 1.6) {
   r.position.set(pos.x, 0.12, pos.z); scene.add(r);
   tween(450, k => { r.scale.setScalar(1 + k * size * 2); r.material.opacity = (1 - k) * 0.9; }, easeOut, () => { scene.remove(r); r.material.dispose(); r.geometry.dispose(); });
 }
+function slashTex() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256; const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 512, 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, 150); g.quadraticCurveTo(256, 30, 512, 150); g.quadraticCurveTo(256, 80, 0, 150); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// 타격 한 방: 히트스톱 + 카메라 펀치 + 화각 킥 + 색수차 + 조명
+function impact(pos, power = 1, col = '#ffd0a0') {
+  if (!pos) return;
+  hitstopUntil = Math.max(hitstopUntil, performance.now() + 55 + power * 55);
+  const dir = new THREE.Vector3().subVectors(new THREE.Vector3(pos.x, pos.y, pos.z), cam.position).normalize();
+  camPunch.addScaledVector(dir, 0.22 * power);
+  camShake = Math.max(camShake, 0.12 * power); fovKick = Math.max(fovKick, 2.6 * power); aberr = Math.max(aberr, 0.9 * power);
+  flash = Math.max(flash, 0.08 * power); flashCol.set(col).lerp(new THREE.Color('#ffffff'), 0.4);
+  if (impactLight) { impactLight.color.set(col); impactLight.position.set(pos.x, 0.9, pos.z); impactLight.intensity = 26 * power; }
+}
+function slash(pos, color = '#fff2c0', scale = 1.6) {
+  const mt = new THREE.MeshBasicMaterial({ map: slashT, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+  const sl = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.8).rotateX(-Math.PI / 2), mt);
+  sl.position.set(pos.x, 0.35, pos.z); sl.rotation.y = Math.random() * Math.PI; scene.add(sl);
+  tween(260, k => { sl.scale.set(scale * (0.4 + k * 0.9), 1, scale * (0.6 + k * 0.5)); mt.opacity = 1 - k * k; }, easeOut, () => { scene.remove(sl); mt.dispose(); sl.geometry.dispose(); });
+}
+function pillar(pos, color = '#ffd75e', h = 4, dur = 900) {
+  const mt = new THREE.ShaderMaterial({ uniforms: { col: { value: new THREE.Color(color) }, op: { value: 1 }, time: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: 'uniform vec3 col; uniform float op,time; varying vec2 vUv; void main(){ float a=(1.-vUv.y)*(.6+.4*sin(vUv.x*40.+time*8.)); a*=smoothstep(0.,.08,vUv.y); gl_FragColor=vec4(col*1.6,a*op); }' });
+  shaderMats.add(mt);
+  const p = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, h, 32, 1, true), mt);
+  p.position.set(pos.x, h / 2, pos.z); scene.add(p);
+  tween(dur, k => { const w = k < 0.2 ? k / 0.2 : 1; p.scale.set(0.2 + w * 0.8 + k * 0.4, 1, 0.2 + w * 0.8 + k * 0.4); mt.uniforms.op.value = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4; }, k => k,
+    () => { scene.remove(p); shaderMats.delete(mt); mt.dispose(); p.geometry.dispose(); });
+}
+// 잔상 (돌진할 때)
+function afterimage(m) {
+  const mt = new THREE.MeshBasicMaterial({ map: m.material.uniforms.map.value, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const gh = new THREE.Mesh(cardGeo, mt); gh.position.copy(m.position); gh.rotation.copy(m.rotation); gh.scale.copy(m.scale); scene.add(gh);
+  tween(260, k => { mt.opacity = 0.45 * (1 - k); gh.scale.setScalar(m.scale.x * (1 + k * 0.15)); }, easeOut, () => { scene.remove(gh); mt.dispose(); });
+}
+// 카드가 유리처럼 산산조각
+function shatter(m, color = '#ff7a4a', onDone) {
+  const tex = m.material.uniforms.map.value, from = m.position.clone(), NX = 5, NZ = 7, shards = [];
+  for (let ix = 0; ix < NX; ix++) for (let iz = 0; iz < NZ; iz++) {
+    const w = CARD_W / NX, h = CARD_H / NZ, geo = new THREE.PlaneGeometry(w, h);
+    const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, (ix + uv.getX(i)) / NX, 1 - (iz + 1 - uv.getY(i)) / NZ);
+    geo.rotateX(-Math.PI / 2);
+    const mt = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, toneMapped: false });
+    const s = new THREE.Mesh(geo, mt);
+    const ox = -CARD_W / 2 + w * (ix + 0.5), oz = -CARD_H / 2 + h * (iz + 0.5);
+    s.position.set(from.x + ox, from.y + 0.05, from.z + oz); scene.add(s);
+    const v = new THREE.Vector3(ox * 7 + (Math.random() - 0.5) * 2, 2.4 + Math.random() * 2.6, oz * 6 + (Math.random() - 0.5) * 2);
+    shards.push({ s, mt, v, rv: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14) });
+  }
+  burst(from, color, 60, 3.6, 0.07, 6); burst(from, '#ffffff', 26, 2.6, 0.12, 2);
+  let lastK = 0;
+  tween(1300, k => {
+    const dt = (k - lastK) * 1.3; lastK = k;
+    for (const sh of shards) {
+      sh.v.y -= 9 * dt; sh.s.position.addScaledVector(sh.v, dt);
+      if (sh.s.position.y < 0.03) { sh.s.position.y = 0.03; sh.v.y *= -0.3; sh.v.x *= 0.7; sh.v.z *= 0.7; sh.rv.multiplyScalar(0.6); }
+      sh.s.rotation.x += sh.rv.x * dt; sh.s.rotation.y += sh.rv.y * dt; sh.s.rotation.z += sh.rv.z * dt;
+      sh.mt.opacity = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4;
+    }
+  }, k => k, () => { for (const sh of shards) { scene.remove(sh.s); sh.s.geometry.dispose(); sh.mt.dispose(); } onDone && onDone(); });
+}
+const emitFx = f => { try { handlers.fx && handlers.fx(f); } catch (e) { console.error(e); } };
+export const onFxEvent = f => { handlers.fx = f; };
 function dissolve(m, col, dur, onDone) {
   m.material.uniforms.burnCol.value.set(col);
   tween(dur, k => { m.material.uniforms.burn.value = k; }, k => k, onDone);
@@ -900,7 +1035,7 @@ export function pullLever(sgn, kind) {
     () => { scene.remove(back); back.material.dispose(); });
 }
 const ST_FX = { poison: ['☠ 독', '#7dff6a'], burn: ['🔥 화상', '#ff9a4a'], stun: ['❄ 빙결', '#9fe6ff'], silence: ['🔇 봉인', '#c9a8ff'], vuln: ['🎯 표식', '#ff7a7a'], taunt: ['📣 도발', '#ffd34d'], stealth: ['👁 은신', '#cccccc'], cleanse: ['✨ 정화', '#ffffff'] };
-const FX_DUR = { attack: 480, dmg: 340, miss: 340, block: 200, death: 620, ability: 520, magic: 650, heal: 260, revive: 650, shield: 250, atk: 230, return: 380, draw: 220, destroy: 450, pull: 120, fail: 280, status: 280, crit: 150, immune: 220, endure: 450 };
+const FX_DUR = { attack: 560, dmg: 300, miss: 340, block: 220, death: 950, ability: 1150, magic: 1100, heal: 260, revive: 750, shield: 250, atk: 230, return: 420, draw: 220, destroy: 520, pull: 120, fail: 300, status: 280, crit: 260, immune: 220, endure: 520, trap: 2100, negate: 750 };
 export function playFx(list, meIdx) {
   me = meIdx;
   if (!list || !list.length) return Promise.resolve();
@@ -916,18 +1051,29 @@ function runFx(f) {
     case 'attack': {
       const tm = cardMeshes.get(f.tiid); if (!m || !tm) break;
       const a = m.userData.base.clone(), b = tm.userData.base.clone(); m.userData.busy = true; const r0 = m.rotation.y;
-      tween(240, k => { m.position.lerpVectors(a, b, k * 0.72); m.position.y = a.y + Math.sin(k * Math.PI) * 0.55 + k * 0.15; m.rotation.y = r0 + Math.sin(k * Math.PI) * 0.25; }, easeIn,
-        () => { sfx('hit'); burst(b, '#fff0c0', 14, 1.8, 0.12); burst(b, '#ffb050', 22, 3.2, 0.045, 6); shock(b); camShake = 0.12; tween(240, k => { m.position.lerpVectors(b, a, 0.28 + k * 0.72); m.position.y = a.y + (1 - k) * 0.15; m.rotation.y = r0; }, easeOut, () => { m.position.copy(a); m.userData.busy = false; }); });
+      const back = a.clone().add(a.clone().sub(b).setLength(0.35)); let gi = 0;
+      sfx('whoosh');
+      // 1) 뒤로 당겼다가
+      tween(130, k => { m.position.lerpVectors(a, back, k); m.position.y = a.y + k * 0.35; m.rotation.x = -k * 0.35; }, easeOut, () => {
+        // 2) 잔상 남기며 돌진
+        tween(150, k => { m.position.lerpVectors(back, b, k * 0.78); m.position.y = a.y + 0.35 - k * 0.15; m.rotation.x = -0.35 + k * 0.6; if (gi++ % 2 === 0) afterimage(m); }, easeIn, () => {
+          // 3) 쾅!
+          sfx('slam'); slash(b); impact(b, 0.85);
+          burst(b, '#fff0c0', 18, 2.2, 0.13); burst(b, '#ffb050', 34, 4.2, 0.045, 7); shock(b, '#fff0c0', 2.2);
+          tween(260, k => { m.position.lerpVectors(b, a, 0.22 + k * 0.78); m.position.y = a.y + (1 - k) * 0.2; m.rotation.x = 0.25 * (1 - k); m.rotation.y = r0; }, easeOut, () => { m.position.copy(a); m.rotation.x = 0; m.userData.busy = false; });
+        });
+      });
       break;
     }
     case 'dmg':
       if (!pos) break;
       floatText(pos, `-${f.v}`, f.magic ? '#c08bff' : f.status === 'poison' ? '#7dff6a' : f.status === 'burn' ? '#ff9a4a' : f.thorns || f.counter ? '#9aff7a' : '#ff5a4a', f.v >= 4);
       shake(m); burst(pos, f.magic ? '#b07bff' : f.status === 'poison' ? '#6aff5a' : '#ff4a3a', 24);
-      if (f.v >= 4) { camShake = 0.22; flash = 0.12; shock(pos, '#ff6a4a', 2.2); }
+      if (f.v >= 4) { impact(pos, Math.min(1.4, 0.5 + f.v * 0.08), '#ff6a4a'); shock(pos, '#ff6a4a', 2.4); }
+      else if (f.v > 0 && (f.magic || f.thorns || f.counter)) impact(pos, 0.35, f.magic ? '#c08bff' : '#9aff7a');
       if (f.magic || f.thorns || f.status) sfx('hit');
       break;
-    case 'crit': if (pos) { floatText({ x: pos.x, y: pos.y + 0.35, z: pos.z }, '치명타!', '#ffe14a', true); flash = 0.2; camShake = 0.25; } break;
+    case 'crit': if (pos) { floatText({ x: pos.x, y: pos.y + 0.35, z: pos.z }, 'CRITICAL!', '#ffe14a', true); impact(pos, 1.5, '#ffe14a'); hitstopUntil = performance.now() + 200; slash(pos, '#ffe14a', 2.4); setTimeout(() => slash(pos, '#ffffff', 2), 60); sfx('crit'); emitFx(f); } break;
     case 'miss':
       if (!pos) break; floatText(pos, 'MISS!', '#ffffff'); sfx('miss');
       { const b = pos.clone(); m.userData.busy = true; tween(340, k => { m.position.x = b.x + Math.sin(k * Math.PI) * 0.35; }, easeOut, () => { m.position.copy(b); m.userData.busy = false; }); }
@@ -940,9 +1086,10 @@ function runFx(f) {
     case 'shield': if (pos) { floatText(pos, `🛡+${f.v}`, '#8fd0ff'); burst(pos, '#7fc8ff', 18, 1.2); sfx('heal'); } break;
     case 'atk': if (pos) { if (f.label) floatText(pos, f.label, '#6aff8a'); else if (f.v) { floatText(pos, `ATK${f.v > 0 ? '+' : ''}${f.v}`, f.v > 0 ? '#ffb24a' : '#9a9aff'); burst(pos, f.v > 0 ? '#ffb24a' : '#7a7aff', 14, 1.2); } } break;
     case 'status': if (pos) { const [tx, c] = ST_FX[f.s] || ['?', '#fff']; floatText(pos, tx + (f.v > 1 && f.s !== 'stun' ? ' ' + f.v : ''), c); burst(pos, c, 20, 1.4); sfx(f.s === 'cleanse' ? 'heal' : 'magic'); } break;
-    case 'revive': if (pos) { floatText(pos, '부활!', '#ffe27a', true); burst(pos, '#ffe27a', 60, 2.6, 0.12, 1); shock(pos, '#ffe27a', 2.4); flash = 0.15; sfx('revive'); } break;
+    case 'revive': if (pos) { floatText(pos, '부활!', '#ffe27a', true); burst(pos, '#ffe27a', 70, 2.8, 0.12, 1); shock(pos, '#ffe27a', 2.6); pillar(pos, '#ffe27a', 5, 900); impact(pos, 0.6, '#ffe27a'); sfx('revive'); emitFx(f); } break;
     case 'ability': if (pos) {
-      floatText(pos, f.name, '#ffcf6b', true); burst(pos, '#c98bff', 34, 1.8, 0.1, 1); sfx('ability');
+      emitFx(f); pillar(pos, '#ffcf6b', 4.5, 1000); shock(pos, '#ffcf6b', 2);
+      floatText(pos, f.name, '#ffcf6b', true); burst(pos, '#c98bff', 44, 2.2, 0.1, 1); sfx('ability');
       m.userData.busy = true; const b = pos.clone();
       tween(450, k => { m.position.y = b.y + Math.sin(k * Math.PI) * 0.4; m.rotation.y = Math.sin(k * Math.PI * 2) * 0.15; }, easeIO, () => { m.position.copy(b); m.rotation.y = 0; m.userData.busy = false; });
     } break;
@@ -950,7 +1097,7 @@ function runFx(f) {
       if (!m) break;
       cardMeshes.delete(f.iid); m.userData.dying = true;
       const b = m.position.clone();
-      if (f.t === 'magic') { floatText(b, f.name, '#7ff0d8', true); sfx('magic'); } else { floatText(b, f.stolen ? '강탈!' : '파괴!', '#ff7a6a', true); sfx('death'); }
+      if (f.t === 'magic') { emitFx(f); pillar(b, '#7ff0d8', 5, 1000); impact(b, 0.5, '#7ff0d8'); floatText(b, f.name, '#7ff0d8', true); sfx('magic'); } else { floatText(b, f.stolen ? '강탈!' : '파괴!', '#ff7a6a', true); impact(b, 0.6, '#ff7a6a'); sfx('death'); }
       shock(b, f.t === 'magic' ? '#7ff0d8' : '#ff7a6a', 1.8);
       tween(650, k => { m.position.y = b.y + Math.sin(k * Math.PI / 2) * 0.9; m.rotation.y = k * Math.PI * 1.2; }, easeOut);
       dissolve(m, f.t === 'magic' ? '#4affd8' : '#ff5a2a', 650, () => { burst(m.position, f.t === 'magic' ? '#7ff0d8' : '#ff7a6a', 50, 2.6, 0.1, 1); disposeCard(m); });
@@ -960,10 +1107,12 @@ function runFx(f) {
       if (!m) break;
       cardMeshes.delete(f.iid); m.userData.dying = true;
       const sgn = f.side === me ? 1 : -1, from = m.position.clone(), to = gravePos(sgn).add(new THREE.Vector3(0, 0.1, 0));
-      sfx('death'); camShake = 0.16; shock(from, '#ff7a4a', 2);
-      tween(260, k => { m.position.y = from.y + Math.sin(k * Math.PI) * 0.25; m.rotation.z = (Math.random() - 0.5) * 0.05; }, easeOut);
-      // 카드가 불꽃 테두리로 타 들어가며 사라지고, 불씨가 묘지로 흘러감
-      dissolve(m, '#ff6a1a', 600, () => {
+      sfx('shatter'); impact(from, 1.25, '#ff5a2a'); shock(from, '#ff7a4a', 2.6); shock(from, '#ffffff', 1.4);
+      emitFx(f);
+      m.visible = false;
+      // 카드가 유리처럼 산산조각 나고, 불씨가 묘지로 흘러감
+      shatter(m, '#ff7a4a');
+      setTimeout(() => {
         disposeCard(m);
         const embers = 18;
         for (let i = 0; i < embers; i++) {
@@ -974,7 +1123,42 @@ function runFx(f) {
             () => { scene.remove(sp); sp.material.dispose(); });
         }
         setTimeout(() => { burst(to, '#9a7aff', 30, 1.4, 0.1, 1); shock(to, '#9a7aff', 1.2); }, 750);
+      }, 120);
+      break;
+    }
+    case 'trap': {
+      emitFx(f);
+      if (!m) break;
+      cardMeshes.delete(f.iid); m.userData.dying = true; m.userData.busy = true;
+      const card = CS.CARDS.get(f.cardId), b = m.position.clone(), up = new THREE.Vector3(b.x * 0.6, 1.5, b.z * 0.55);
+      sfx('trap'); camShake = 0.2; flash = 0.25; flashCol.set('#ff3a8a'); aberr = 1.2;
+      burst(b, '#ff4fa0', 40, 2.6, 0.1, 1); shock(b, '#ff4fa0', 2.4);
+      m.material.uniforms.rim.value = 1; m.material.uniforms.rimCol.value.set('#ff2a7a');
+      const faceP = card ? renderCard(card, null) : Promise.resolve(null);
+      let swapped = false;
+      // 떠오르며 뒤집힘(납작해졌다가 앞면으로)
+      tween(520, k => {
+        m.position.lerpVectors(b, up, k); m.scale.set(1 + k * 0.7, 1, 1 + k * 0.7);
+        const fl = Math.cos(k * Math.PI); m.scale.x = (1 + k * 0.7) * Math.max(0.02, Math.abs(fl));
+        if (!swapped && k >= 0.5) {
+          swapped = true; m.rotation.y = 0;
+          faceP.then(cv => { if (!cv) return; const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; m.material.uniforms.map.value = t; });
+          if (card) setHolo(m, card);
+        }
+      }, easeIO, () => {
+        sfx('slam'); impact(up, 1.3, '#ff3a8a'); pillar(b, '#ff4fa0', 6, 1200); shock(b, '#ffffff', 3);
+        burst(up, '#ff7ac0', 70, 4, 0.09, 3);
+        setTimeout(() => {
+          dissolve(m, '#ff2a7a', 600, () => { burst(m.position, '#ff7ac0', 50, 2.6, 0.1, 1); disposeCard(m); });
+        }, 900);
       });
+      break;
+    }
+    case 'negate': {
+      emitFx(f);
+      const p = pos || new THREE.Vector3(0, 0.1, 0);
+      floatText(p, f.label || '무효!', '#ff9ad0', true); shock(p, '#ff4fa0', 3); shock(p, '#ffffff', 1.6); impact(p, 0.9, '#ff4fa0'); sfx('negate');
+      if (m) { m.userData.busy = true; const bb = pos.clone(); tween(400, k => { m.position.x = bb.x + Math.sin(k * 50) * 0.08 * (1 - k); }, k => k, () => { m.position.copy(bb); m.userData.busy = false; }); }
       break;
     }
     case 'return': { const p = gravePos(f.side === me ? 1 : -1); floatText(p, `↩ ${f.name}`, '#ffe27a', true); burst(p, '#ffe27a', 40, 2, 0.1, 1); sfx('revive'); break; }

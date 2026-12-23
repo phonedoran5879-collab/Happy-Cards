@@ -69,6 +69,12 @@ export function describe(card) {
       if (d) out.push({ i: d.icon, h: card.ability.name, d: fill(d.desc, card.ability.value), c: '#ffcf6b', tag: '능력' });
     }
     if (!out.length) out.push({ i: '•', h: '일반 몬스터', d: '특성과 특수능력이 없는 몬스터', c: '#ccc' });
+  } else if (card.type === 'trap') {
+    const tr = M.triggers && M.triggers[card.trigger && card.trigger.kind];
+    if (tr) out.push({ i: tr.icon, h: '발동: ' + tr.label, d: tr.desc, c: '#ff8ab8', tag: '조건' });
+    const ek = card.effect && card.effect.kind;
+    const d = (M.trapEffects && M.trapEffects[ek]) || M.magics[ek];
+    if (d) out.push({ i: d.icon, h: d.label, d: fill(d.desc, card.effect.value), c: '#e6b3ff', tag: '함정' });
   } else {
     const d = M.magics[card.effect && card.effect.kind];
     if (d) out.push({ i: d.icon, h: d.label, d: fill(d.desc, card.effect.value), c: '#7ff0d8', tag: '마법' });
@@ -201,7 +207,20 @@ function drawName(g, name, x, maxW) {
   }
 }
 const cvCache = new Map();
-export const cardKey = (card, inst) => `${card.id}|${card.v || 0}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}|${inst.st ? JSON.stringify(inst.st) : ''}` : '');
+// 특별 프레임 (테두리 금속 색)
+export const FRAMES = {
+  gold: ['#7a4a05', '#ffe38a', '#c8860a', '#fff4c0', '#a86a05', '#ffd75e'],
+  silver: ['#5a5f6a', '#f4f6fa', '#9aa2b0', '#ffffff', '#6a707c', '#d8dde6'],
+  obsidian: ['#050508', '#3a3550', '#0a0a12', '#6a5a9a', '#050508', '#2a2540'],
+  neon: ['#00f0ff', '#ff2ad5', '#00f0ff', '#7a2aff', '#ff2ad5', '#00f0ff'],
+  crystal: ['#9fe8ff', '#ffffff', '#b8c8ff', '#e8fbff', '#8fd0ff', '#ffffff'],
+  rainbow: ['#ff4a6a', '#ffb34a', '#fff04a', '#4aff8a', '#4ac8ff', '#a04aff', '#ff4a6a'],
+  sakura: ['#ff9ac0', '#ffe0ec', '#ff7aa8', '#fff0f6', '#ff8ab4', '#ffd0e2'],
+  royal: ['#2a0a5a', '#ffd75e', '#4a1a8a', '#ffe9a0', '#2a0a5a', '#c89a2a'],
+};
+export const FRAME_NAMES = { '': '기본 (레어도 색)', gold: '황금', silver: '은빛', obsidian: '흑요석', neon: '네온', crystal: '크리스탈', rainbow: '무지개', sakura: '벚꽃', royal: '로열' };
+export const FX_NAMES = { '': '없음', sparkle: '✨ 반짝임', flame: '🔥 불꽃', frost: '❄ 서리', thunder: '⚡ 번개', sakura: '🌸 벚꽃', void: '🌀 공허', gold: '💰 금가루', rainbow: '🌈 무지개빛' };
+export const cardKey = (card, inst) => `${card.id}|${card.v || 0}|${card.frame || ''}|${card.variantName || ''}|${card.set || ''}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}|${inst.st ? JSON.stringify(inst.st) : ''}` : '');
 export function renderCard(card, inst) {
   const k = cardKey(card, inst);
   if (cvCache.has(k)) return cvCache.get(k);
@@ -217,11 +236,14 @@ async function drawCard(card, inst) {
   const c = document.createElement('canvas'); c.width = CW * SC; c.height = CH * SC;
   const g = c.getContext('2d'); g.scale(SC, SC);
   g.imageSmoothingQuality = 'high';
-  const R = RAR[card.rarity] || RAR.N, magic = card.type === 'magic';
+  const R = RAR[card.rarity] || RAR.N, trap = card.type === 'trap', magic = card.type === 'magic' || trap;
+  const TC = trap ? { a: '#ff6aa8', b: '#6a0f3a', t: '#ffb3d6' } : { a: '#7ff0d8', b: '#0e6a5c', t: '#9ff7e4' };
 
   // 외곽: 금속 테두리
   const bg = g.createLinearGradient(0, 0, CW, CH);
-  if (card.rarity === 'LR') ['#ff5f8f', '#ffb35f', '#ffef5f', '#5fff9f', '#5fc8ff', '#9f5fff', '#ff5f8f'].forEach((s, i, a) => bg.addColorStop(i / (a.length - 1), s));
+  const FR = FRAMES[card.frame];
+  if (FR) FR.forEach((s, i, a) => bg.addColorStop(i / (a.length - 1), s));
+  else if (card.rarity === 'LR') ['#ff5f8f', '#ffb35f', '#ffef5f', '#5fff9f', '#5fc8ff', '#9f5fff', '#ff5f8f'].forEach((s, i, a) => bg.addColorStop(i / (a.length - 1), s));
   else { bg.addColorStop(0, shade(R.a, 0.35)); bg.addColorStop(0.25, R.b); bg.addColorStop(0.5, shade(R.a, 0.2)); bg.addColorStop(0.75, R.b); bg.addColorStop(1, shade(R.a, 0.1)); }
   rr(g, 0, 0, CW, CH, 13); g.fillStyle = bg; g.fill();
   // 테두리 각인 무늬
@@ -239,14 +261,15 @@ async function drawCard(card, inst) {
 
   // 본체
   const body = g.createLinearGradient(0, 0, 0, CH);
-  if (magic) { body.addColorStop(0, '#1b4350'); body.addColorStop(0.5, '#102a35'); body.addColorStop(1, '#071319'); }
+  if (trap) { body.addColorStop(0, '#4a1838'); body.addColorStop(0.5, '#2c0e24'); body.addColorStop(1, '#120510'); }
+  else if (magic) { body.addColorStop(0, '#1b4350'); body.addColorStop(0.5, '#102a35'); body.addColorStop(1, '#071319'); }
   else { body.addColorStop(0, '#44301f'); body.addColorStop(0.5, '#2a1c12'); body.addColorStop(1, '#120c07'); }
   rr(g, 7, 7, CW - 14, CH - 14, 9); g.fillStyle = body; g.fill();
   g.save(); rr(g, 7, 7, CW - 14, CH - 14, 9); g.clip();
   // 양피지 결
   g.drawImage(grainCanvas(), 0, 0, CW, CH);
   // 바탕 문양
-  g.globalAlpha = 0.07; g.strokeStyle = magic ? '#7ff0d8' : '#ffcf8a'; g.lineWidth = 0.7;
+  g.globalAlpha = 0.07; g.strokeStyle = magic ? TC.a : '#ffcf8a'; g.lineWidth = 0.7;
   for (let y = 0; y < CH; y += 14) for (let x = (y / 14) % 2 ? 7 : 0; x < CW; x += 14) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.stroke(); }
   g.globalAlpha = 1;
   const vg0 = g.createRadialGradient(CW / 2, CH / 2, 60, CW / 2, CH / 2, 220); vg0.addColorStop(0, 'rgba(0,0,0,0)'); vg0.addColorStop(1, 'rgba(0,0,0,.45)');
@@ -267,10 +290,10 @@ async function drawCard(card, inst) {
   if (rank >= 3) crown(g, CW / 2, 7, card.rarity === 'LR');
   // 종류 문장
   const tg = g.createRadialGradient(CW - 27, 22, 1, CW - 25, 25, 11);
-  tg.addColorStop(0, magic ? '#7ff0d8' : '#ff8a6a'); tg.addColorStop(1, magic ? '#0e6a5c' : '#7a1a10');
+  tg.addColorStop(0, magic ? TC.a : '#ff8a6a'); tg.addColorStop(1, magic ? TC.b : '#7a1a10');
   g.beginPath(); g.arc(CW - 25, 25, 10, 0, Math.PI * 2); g.fillStyle = tg; g.fill(); g.strokeStyle = 'rgba(255,240,200,.85)'; g.lineWidth = 1.2; g.stroke();
   g.fillStyle = '#fff'; g.font = 'bold 11px Pretendard, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(magic ? '✦' : '⚔', CW - 25, 25.5);
+  g.fillText(trap ? '!' : magic ? '✦' : '⚔', CW - 25, 25.5);
   g.textAlign = 'left';
   g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 4; g.shadowOffsetY = 1;
   drawName(g, card.name, 19, CW - 64);
@@ -321,6 +344,20 @@ async function drawCard(card, inst) {
   const fg = g.createLinearGradient(ART.x, ART.y, ART.x + ART.w, ART.y + ART.h); fg.addColorStop(0, shade(R.a, 0.5)); fg.addColorStop(0.5, R.a); fg.addColorStop(1, shade(R.a, 0.3));
   g.strokeStyle = fg; g.lineWidth = 2.2; g.stroke();
 
+  // 특별 일러스트 이름표
+  if (card.variantName) {
+    g.save(); g.font = '900 8.5px Pretendard, sans-serif';
+    const tw = Math.min(ART.w - 20, g.measureText('★ ' + card.variantName).width + 14);
+    const vx = ART.x + ART.w / 2 - tw / 2, vy = ART.y + ART.h - 17;
+    const vgr = g.createLinearGradient(vx, 0, vx + tw, 0); vgr.addColorStop(0, '#ffd75e'); vgr.addColorStop(0.5, '#fff7d0'); vgr.addColorStop(1, '#ffd75e');
+    rr(g, vx, vy, tw, 13, 6.5); g.fillStyle = 'rgba(20,10,0,.82)'; g.fill(); g.strokeStyle = vgr; g.lineWidth = 1.2; g.stroke();
+    g.fillStyle = '#ffe9a0'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('★ ' + card.variantName, ART.x + ART.w / 2, vy + 7, tw - 8); g.restore();
+  }
+  if (card.set) {
+    g.save(); g.font = '700 6.5px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,240,210,.55)'; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+    g.fillText(card.set, CW - 16, CH - 9.5); g.restore();
+  }
   // 한정판 리본
   if (card.limited) {
     g.save(); rr(g, ART.x, ART.y, ART.w, ART.h, 6); g.clip();
@@ -401,9 +438,18 @@ async function drawCard(card, inst) {
       g.font = '800 8px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,230,200,.45)'; g.fillText('HAPPY CARD', CW / 2, CH - 26);
     }
   } else {
-    const lg3 = g.createLinearGradient(40, 0, CW - 40, 0); lg3.addColorStop(0, 'rgba(127,240,216,0)'); lg3.addColorStop(0.5, 'rgba(127,240,216,.8)'); lg3.addColorStop(1, 'rgba(127,240,216,0)');
-    g.fillStyle = lg3; g.fillRect(40, CH - 18, CW - 80, 1);
-    g.font = '900 10px Pretendard, sans-serif'; g.fillStyle = '#9ff7e4'; g.fillText('✦ MAGIC CARD ✦', CW / 2, CH - 25);
+    if (trap) { // 경고 줄무늬 띠
+      g.save(); rr(g, 40, CH - 33, CW - 80, 16, 4); g.clip();
+      g.fillStyle = '#1a0610'; g.fillRect(40, CH - 33, CW - 80, 16);
+      g.fillStyle = 'rgba(255,90,150,.35)';
+      for (let x = 30; x < CW - 30; x += 10) { g.beginPath(); g.moveTo(x, CH - 17); g.lineTo(x + 6, CH - 17); g.lineTo(x + 12, CH - 33); g.lineTo(x + 6, CH - 33); g.closePath(); g.fill(); }
+      g.restore(); rr(g, 40, CH - 33, CW - 80, 16, 4); g.strokeStyle = 'rgba(255,140,190,.7)'; g.lineWidth = 1; g.stroke();
+    } else {
+      const lg3 = g.createLinearGradient(40, 0, CW - 40, 0); lg3.addColorStop(0, 'rgba(127,240,216,0)'); lg3.addColorStop(0.5, 'rgba(127,240,216,.8)'); lg3.addColorStop(1, 'rgba(127,240,216,0)');
+      g.fillStyle = lg3; g.fillRect(40, CH - 18, CW - 80, 1);
+    }
+    g.font = '900 10px Pretendard, sans-serif'; g.fillStyle = TC.t; g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 3;
+    g.fillText(trap ? '⚠ TRAP CARD ⚠' : '✦ MAGIC CARD ✦', CW / 2, CH - 25); g.shadowBlur = 0;
   }
   return c;
 }
@@ -555,9 +601,22 @@ export function getMaskUrl(l) {
 }
 
 /* ---------------- DOM 카드 ---------------- */
-export function cardEl(card, { inst = null, back = false, tilt = true } = {}) {
+// 시리얼 번호의 특별함
+export function serialTags(pr) {
+  if (!pr) return [];
+  const n = pr.n, t = [];
+  if (n === 1) t.push(['🥇 No.1', 'gold']);
+  else if (n <= 10) t.push(['초판', 'first']);
+  if ([7, 77, 777, 7777].includes(n)) t.push(['🍀 럭키', 'lucky']);
+  if (n >= 11 && String(n) === String(n).split('').reverse().join('')) t.push(['↔ 회문', 'pal']);
+  if (n >= 100 && /^\d0+$/.test(String(n))) t.push(['💯 라운드', 'round']);
+  if (pr.max && n === pr.max) t.push(['🔚 라스트', 'last']);
+  return t;
+}
+export const serialText = pr => pr ? `No.${String(pr.n).padStart(3, '0')}${pr.max ? ' / ' + pr.max : ''}` : '';
+export function cardEl(card, { inst = null, back = false, tilt = true, print = null } = {}) {
   const el = document.createElement('div');
-  el.className = 'cardv r-' + (card ? card.rarity : 'N');
+  el.className = 'cardv r-' + (card ? card.rarity : 'N') + (card && card.fx ? ' cfx cfx-' + card.fx : '');
   const front = document.createElement('div'); front.className = 'face front'; el.appendChild(front);
   const img = document.createElement('img'); img.className = 'base'; img.draggable = false; img.alt = card ? card.name : '';
   front.appendChild(img);
@@ -572,7 +631,13 @@ export function cardEl(card, { inst = null, back = false, tilt = true } = {}) {
     }
     if ((card.holo || []).length) el.classList.add('has-holo');
   }
+  if (card && card.fx) { const fxl = document.createElement('div'); fxl.className = 'cfx-layer'; for (let i = 0; i < 14; i++) { const p = document.createElement('i'); p.style.left = (Math.random() * 100) + '%'; p.style.top = (Math.random() * 100) + '%'; p.style.animationDelay = (-Math.random() * 3) + 's'; fxl.appendChild(p); } front.appendChild(fxl); }
   const gl = document.createElement('div'); gl.className = 'glare'; front.appendChild(gl);
+  if (print) {
+    const sp = document.createElement('div'); sp.className = 'serial-plate' + (print.n === 1 ? ' s1' : print.n <= 10 ? ' s10' : '');
+    sp.textContent = serialText(print); front.appendChild(sp);
+    for (const [t, k] of serialTags(print).slice(0, 2)) { const b = document.createElement('div'); b.className = 'stag st-' + k; b.textContent = t; front.appendChild(b); }
+  }
   if (back) {
     const b = document.createElement('div'); b.className = 'face back';
     b.innerHTML = '<div class="back-logo">CARD<br>ARENA</div>';

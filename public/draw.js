@@ -7,9 +7,11 @@ const TOOLS = [
   ['eraser', '🧽', '지우개'], ['fill', '🪣', '채우기'], ['picker', '💧', '스포이드'],
   ['line', '📏', '직선'], ['rect', '⬛', '사각형'], ['ellipse', '⚪', '원'], ['star', '⭐', '별'], ['grad', '🌈', '그라데이션'],
 ];
-const W = 880, H = 600;
+let W = 880, H = 600;
 
-export function openDraw({ base = '', mode = 'art', title = '카드 일러스트 그리기' } = {}) {
+export function openDraw({ base = '', mode = 'art', title = '카드 일러스트 그리기', guide = '' } = {}) {
+  // 홀로 모양은 카드 비율 그대로, 카드를 밑그림으로 깔고 그 위에 칠함
+  if (mode === 'mask') { W = 500; H = 700; } else { W = 880; H = 600; }
   return new Promise(resolve => {
     const ov = document.createElement('div'); ov.className = 'modal draw-modal';
     ov.innerHTML = `
@@ -18,13 +20,14 @@ export function openDraw({ base = '', mode = 'art', title = '카드 일러스트
           <div class="grow"></div><button class="ghost sm" data-a="cancel">취소</button><button class="gold" data-a="ok">✔ 카드에 넣기</button></div>
         <div class="draw-body">
           <div class="draw-tools"></div>
-          <div class="draw-stage"><canvas class="dc"></canvas><canvas class="dp"></canvas></div>
+          <div class="draw-stage ${mode === 'mask' ? 'mask' : ''}">${guide ? `<img class="dguide" src="${guide}">` : ''}<canvas class="dc"></canvas><canvas class="dp"></canvas></div>
           <div class="draw-side">
             <div class="fld"><label>색</label><div class="row"><input type="color" class="dcol" value="${mode === 'mask' ? '#ffffff' : '#ff3b3b'}"><input type="color" class="dcol2" value="#2a6aff" title="보조색 (그라데이션)"><button class="ghost sm" data-a="swap">⇄</button></div></div>
             <div class="swatches"></div>
             <div class="fld"><label>크기 <span class="szv">16</span></label><input type="range" class="dsz" min="1" max="120" value="16"></div>
             <div class="fld"><label>불투명도 <span class="opv">100</span>%</label><input type="range" class="dop" min="5" max="100" value="100"></div>
             <div class="fld"><label>부드러움 <span class="hdv">0</span>%</label><input type="range" class="dhd" min="0" max="100" value="0"></div>
+            ${guide ? `<div class="fld"><label>밑그림(카드) 보이기 <span class="gdv">60</span>%</label><input type="range" class="dgd" min="0" max="100" value="60"></div><div class="small dim">흰색으로 칠한 곳이 반짝여요. 회색은 은은하게.</div>` : ''}
             <label class="row small"><input type="checkbox" class="dfill"> 도형 채우기</label>
             <label class="row small"><input type="checkbox" class="dsym"> 좌우 대칭 그리기</label>
             <label class="row small"><input type="checkbox" class="dgrid"> 픽셀 격자 보기</label>
@@ -40,6 +43,8 @@ export function openDraw({ base = '', mode = 'art', title = '카드 일러스트
     document.body.appendChild(ov);
     const $ = s => ov.querySelector(s);
     const cv = $('.dc'), pv = $('.dp'); cv.width = pv.width = W; cv.height = pv.height = H;
+    for (const c of [cv, pv, $('.dguide')]) if (c) c.style.aspectRatio = `${W}/${H}`;
+    if ($('.dgd')) $('.dgd').oninput = e => { $('.dguide').style.opacity = e.target.value / 100; $('.gdv').textContent = e.target.value; };
     const g = cv.getContext('2d', { willReadFrequently: true }), pg = pv.getContext('2d');
     let tool = 'brush', size = 16, opacity = 1, soft = 0, color = $('.dcol').value, color2 = $('.dcol2').value;
     const undo = [], redo = [];
