@@ -180,6 +180,26 @@ function crown(g, x, y, rainbow) {
   g.fillStyle = '#fff'; for (const px of [-12, 0, 12]) { g.beginPath(); g.arc(px, px ? -4 : -7, 1.3, 0, 6.283); g.fill(); }
   g.restore();
 }
+// 카드 이름: 길이 제한 없음 → 한 줄로 줄여보고, 안 되면 두 줄, 그래도 넘치면 말줄임
+function drawName(g, name, x, maxW) {
+  g.fillStyle = '#fff8ea'; g.textBaseline = 'middle';
+  for (let s = 15; s >= 10; s -= 0.5) {
+    g.font = `900 ${s}px Pretendard, sans-serif`;
+    if (g.measureText(name).width <= maxW) { g.fillText(name, x, 25.5); return; }
+  }
+  for (let s = 10; s >= 7; s -= 0.5) {
+    g.font = `900 ${s}px Pretendard, sans-serif`;
+    let lines = wrap(g, name, maxW);
+    if (lines.length <= 2 || s <= 7) {
+      if (lines.length > 2) {
+        let l2 = lines.slice(1).join(' ');
+        while (l2.length && g.measureText(l2 + '…').width > maxW) l2 = l2.slice(0, -1);
+        lines = [lines[0], l2 + '…'];
+      }
+      g.fillText(lines[0], x, 20); g.fillText(lines[1] || '', x, 31); return;
+    }
+  }
+}
 const cvCache = new Map();
 export const cardKey = (card, inst) => `${card.id}|${card.v || 0}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}|${inst.st ? JSON.stringify(inst.st) : ''}` : '');
 export function renderCard(card, inst) {
@@ -253,7 +273,7 @@ async function drawCard(card, inst) {
   g.fillText(magic ? '✦' : '⚔', CW - 25, 25.5);
   g.textAlign = 'left';
   g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 4; g.shadowOffsetY = 1;
-  fitText(g, card.name, 19, 26, CW - 64, 15, '900', '#fff8ea');
+  drawName(g, card.name, 19, CW - 64);
   g.shadowBlur = 0; g.shadowOffsetY = 0;
 
   // 일러스트

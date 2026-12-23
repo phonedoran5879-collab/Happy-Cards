@@ -26,7 +26,9 @@
         <button id="btn-login" class="gold grow">로그인</button>
         <button id="btn-register" class="grow">회원가입</button>
       </div>
+      <div class="hint-s" id="ver" style="opacity:.6"></div>
       <div class="hint-s">처음이면 회원가입 — 기본 덱과 💰500 코인이 지급됩니다</div>
+      <div id="g-wrap" class="g-wrap hidden"><div class="g-or"><span>또는</span></div><div id="g-btn"></div></div>
     </div>
   </section>
 
@@ -34,7 +36,7 @@
   <section id="scr-menu" class="screen">
     <div class="topbar panel">
       <div class="tb-user"><span id="tb-name"></span><span id="tb-rec" class="dim"></span></div>
-      <div class="tb-right"><span class="coins" id="tb-coins">💰 0</span><button class="ghost sm" id="btn-q">그래픽: 높음</button><button class="ghost sm" id="btn-mute">🔊</button><button class="ghost sm" id="btn-logout">로그아웃</button></div>
+      <div class="tb-right"><span class="coins" id="tb-coins">💰 0</span><button class="ghost sm hidden" id="btn-glink">G 구글 연결</button><button class="ghost sm" id="btn-q">그래픽: 높음</button><button class="ghost sm" id="btn-mute">🔊</button><button class="ghost sm" id="btn-logout">로그아웃</button></div>
     </div>
     <div class="menu-col">
       <div class="logo px">HAPPY CARD</div>
@@ -175,9 +177,13 @@
   </div>
 
   <div id="loading" class="modal"><div class="logo px">HAPPY CARD</div><div class="load-bar"><i></i></div><div class="dim">카드 테이블을 차리는 중…</div></div>
+  <div id="glink" class="modal hidden"><div class="panel login-box"><h2 class="px">구글 계정 연결</h2>
+    <div class="dim">연결하면 다음부터 이 계정에 "Google로 로그인"으로 들어올 수 있어요. 카드·코인·덱은 그대로 유지됩니다.</div>
+    <div id="g-link-btn" style="display:flex;justify-content:center"></div><button class="ghost" id="glink-close">닫기</button></div></div>
   <div id="toasts"></div>
 </div>
 
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="/socket.io/socket.io.js"></script>
 <script type="importmap">{ "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/jsm/" } }</script>
 <script type="module" src="/app.js"></script>

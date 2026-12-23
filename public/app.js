@@ -46,6 +46,7 @@ async function loadCards() {
 async function refreshMe() { ME = (await api('/api/me')).user; updateTop(); }
 function updateTop() {
   if (!ME) return;
+  $('#btn-glink').classList.toggle('hidden', !!ME.google || !GCFG.googleClientId);
   $('#tb-name').textContent = ME.name;
   $('#tb-rec').textContent = `${ME.wins}승 ${ME.losses}패`;
   $('#tb-coins').textContent = `💰 ${ME.coins}`;
@@ -77,7 +78,8 @@ function confetti(x, y, colors, n = 60, power = 1) {
   }
 }
 async function boot() {
-  makeSparkles();
+  makeSparkles(); initGoogle();
+  fetch('/api/version').then(r => r.json()).then(j => { $('#ver').textContent = '버전 ' + j.version; }).catch(() => {});
   B.init($('#gl'));
   B.onPick(onBoardPick); B.onContext(h => openViewerByHit(h)); B.onHover(onHoverCard);
   muteIcon(); qIcon();
@@ -100,10 +102,56 @@ async function doAuth(reg) {
     if (reg) toast('가입 완료! 기본 덱이 지급되었습니다');
   } catch (e) { toast(e.message, true); }
 }
+/* ---------- 구글 로그인 ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let GCFG = {}, gMode = 'login';
+async function initGoogle() {
+  try { GCFG = await api('/api/config'); } catch (e) {}
+  if (!GCFG.googleClientId) return;
+  const ready = () => window.google && google.accounts && google.accounts.id;
+  for (let i = 0; i < 60 && !ready(); i++) await sleep(200);
+  if (!ready()) return;
+  google.accounts.id.initialize({ client_id: GCFG.googleClientId, callback: r => onGoogle(r.credential), ux_mode: 'popup' });
+  google.accounts.id.renderButton($('#g-btn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', locale: 'ko', width: 300 });
+  $('#g-wrap').classList.remove('hidden');
+  updateTop();
+}
+async function onGoogle(credential) {
+  if (gMode === 'link') {
+    try { const r = await api('/api/google/link', { body: { credential } }); ME = r.user; updateTop(); toast('구글 계정이 연결되었습니다'); sfx('coin'); }
+    catch (e) { toast(e.message, true); }
+    gMode = 'login'; $('#glink').classList.add('hidden'); return;
+  }
+  let name;
+  for (;;) {
+    const r = await fetch('/api/google', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential, name }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.needName) {
+      name = prompt('처음 오셨네요! 게임에서 쓸 닉네임을 정해주세요 (2~12자)\n(구글 실명은 다른 플레이어에게 보이지 않아요)');
+      if (!name) return; name = name.trim(); continue;
+    }
+    if (!r.ok) {
+      toast(j.error || '구글 로그인 실패', true);
+      if (name && /닉네임/.test(j.error || '')) { name = prompt('다른 닉네임을 입력해주세요 (2~12자)'); if (!name) return; name = name.trim(); continue; }
+      return;
+    }
+    token = j.token; localStorage.setItem('ca_token', token); ME = j.user; updateTop();
+    connect(); show('menu'); sfx('coin');
+    toast(name ? '가입 완료! 기본 덱이 지급되었습니다' : `${ME.name}님 환영합니다`);
+    return;
+  }
+}
+$('#btn-glink').onclick = () => {
+  if (!window.google || !GCFG.googleClientId) return toast('구글 로그인을 쓸 수 없습니다', true);
+  gMode = 'link'; $('#g-link-btn').innerHTML = '';
+  google.accounts.id.renderButton($('#g-link-btn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', locale: 'ko', width: 280 });
+  $('#glink').classList.remove('hidden');
+};
+$('#glink-close').onclick = () => { gMode = 'login'; $('#glink').classList.add('hidden'); };
 $('#btn-login').onclick = () => doAuth(false);
 $('#btn-register').onclick = () => doAuth(true);
 $('#li-pass').addEventListener('keydown', e => { if (e.key === 'Enter') doAuth(false); });
-$('#btn-logout').onclick = () => { localStorage.removeItem('ca_token'); token = null; ME = null; if (socket) socket.disconnect(); socket = null; show('login'); };
+$('#btn-logout').onclick = () => { try { window.google && google.accounts.id.disableAutoSelect(); } catch (e) {} localStorage.removeItem('ca_token'); token = null; ME = null; if (socket) socket.disconnect(); socket = null; show('login'); };
 $('#btn-mute').onclick = $('#b-mute2').onclick = () => { setMuted(!muted); muteIcon(); };
 const QN = { high: '높음', mid: '중간', low: '낮음' };
 function qIcon() { $('#btn-q').textContent = `그래픽: ${QN[B.quality]}`; }
@@ -752,7 +800,7 @@ function renderEditor() {
   const s1 = h('fieldset', {}, h('legend', {}, '① 기본 정보'));
   s1.append(h('div', { class: 'fgrid' },
     fld('종류', sel_([['monster', '⚔ 몬스터 카드'], ['magic', '✦ 마법 카드']], ed.type, v => { ed.type = v; renderEditor(); })),
-    fld('카드 이름', h('input', { value: ed.name, maxlength: 20, placeholder: '예: 해피 드래곤', oninput: e => { ed.name = e.target.value; up(); } })),
+    fld('카드 이름 (길이 제한 없음)', h('input', { value: ed.name, placeholder: '예: 해피 드래곤', oninput: e => { ed.name = e.target.value; up(); } })),
     fld('레어도', sel_(M.rarities.map(r => [r, r]), ed.rarity, v => { ed.rarity = v; up(); })),
     fld('배경색', h('input', { type: 'color', value: ed.bg, oninput: e => { ed.bg = e.target.value; up(); } }))));
   s1.append(fld('설명 (플레이버 텍스트)', h('textarea', { rows: 2, maxlength: 140, oninput: e => { ed.desc = e.target.value; up(); } }, ed.desc)));
@@ -1014,5 +1062,5 @@ async function renderUsers() {
     h('p', { class: 'dim small', style: 'margin-top:12px' }, '신규 가입자에게는 UR 미만 기본 카드가 1장씩 지급됩니다.'));
 }
 
-window.__ca = { openDraw, get view() { return view; }, get myIdx() { return myIdx; }, B };
+window.__ca = { openDraw, onGoogle, get view() { return view; }, get myIdx() { return myIdx; }, B };
 boot();
