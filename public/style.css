@@ -665,3 +665,6 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 .over.draw .ov-rays{background:repeating-conic-gradient(rgba(160,210,255,.18) 0 5deg,transparent 5deg 15deg)}
 .over.draw .ov-txt{background:linear-gradient(180deg,#ffffff,#cfe8ff 45%,#7ab4ff 70%,#2a5a9a);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 8px 0 #0a1a3a) drop-shadow(0 0 40px rgba(120,180,255,.9))}
 #draw-ask{position:fixed;top:84px;left:50%;transform:translateX(-50%);z-index:110;background:rgba(10,20,40,.92);border:2px solid #7ab4ff;border-radius:12px;padding:10px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 0 30px rgba(120,180,255,.5);animation:fadeUp .3s}
+.rw-total{font-size:22px!important}
+.rw-list{display:flex;flex-direction:column;gap:3px;min-width:240px;background:rgba(0,0,0,.3);border-radius:10px;padding:8px 12px;margin:4px 0}
+.rw-it{display:flex;justify-content:space-between;gap:20px;font-size:14px}.rw-it b{color:#ffd75e}

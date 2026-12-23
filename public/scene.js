@@ -78,6 +78,13 @@ function floorTex() {
 }
 // 플레이매트 (벨벳 + 인쇄된 구역)
 const MAT_W = 9.2, MAT_D = 11.4, MS = 240; // 1유닛 = 200px
+// 판 배치 — 3D 슬롯·트레이·매트 인쇄가 모두 이 값 하나를 씀 (칸 크기 0.92×1.2, 서로 안 겹치게)
+const LAY = { ROW_M: 1.18, ROW_G: 2.55, COL: 1.06, SIDE_X: 2.25 };
+const ZONES = [ // [x, z, 종류, 라벨] (내 쪽 기준, 상대는 부호 반대)
+  [-LAY.COL, LAY.ROW_M, 'm', ''], [0, LAY.ROW_M, 'm', '몬스터'], [LAY.COL, LAY.ROW_M, 'm', ''],
+  [-LAY.SIDE_X, LAY.ROW_G, 'g', '마법'], [LAY.SIDE_X, LAY.ROW_G, 'g', '마법'],
+  [-LAY.SIDE_X, LAY.ROW_M, 'pile', '묘지'], [LAY.SIDE_X, LAY.ROW_M, 'pile', '덱'],
+];
 function matTex() {
   return canvasTex(MAT_W * MS, MAT_D * MS, (g, w, h) => {
     const P = (x, z) => [(x + MAT_W / 2) * MS, (z + MAT_D / 2) * MS];
@@ -116,11 +123,9 @@ function matTex() {
       g.restore();
     };
     for (const sgn of [1, -1]) {
-      for (let i = 0; i < 3; i++) zone(sgn * (i - 1), sgn * 1, i === 1 ? '몬스터' : '', 'm');
-      zone(sgn * -2, sgn * 2, '마법', 'g'); zone(sgn * 2, sgn * 2, '마법', 'g');
-      zone(sgn * -2, sgn * 1, '묘지', 'pile'); zone(sgn * 2, sgn * 1, '덱', 'pile');
+      for (const [x, z, kind, label] of ZONES) zone(sgn * x, sgn * z, label, kind);
       // 진영 문구
-      const [tx, ty] = P(-sgn * 1.2, sgn * 3.55);
+      const [tx, ty] = P(-sgn * 1.2, sgn * 3.85);
       g.font = `900 46px ${UI_FONT}`; g.textAlign = 'center'; g.fillStyle = gold(0.16);
       g.fillText(sgn === 1 ? 'MY FIELD' : 'RIVAL FIELD', tx, ty);
       // 모서리 장식
@@ -145,8 +150,7 @@ function matBump() {
     g.strokeStyle = '#ffffff'; g.lineWidth = 5; rr(g, 20, 20, w - 40, h - 40, 30); g.stroke();
     g.lineWidth = 2; rr(g, 32, 32, w - 64, h - 64, 22); g.stroke();
     for (const sgn of [1, -1]) {
-      const zones = [[-1, 1], [0, 1], [1, 1], [-2, 2], [2, 2], [-2, 1], [2, 1]];
-      for (const [x, z] of zones) { const [cx, cz] = P(sgn * x, sgn * z); g.strokeStyle = '#d8d8d8'; g.lineWidth = 3; rr(g, cx - 0.46 * S, cz - 0.6 * S, 0.92 * S, 1.2 * S, 11); g.stroke(); g.fillStyle = 'rgba(0,0,0,.25)'; g.fill(); }
+      for (const [x, z] of ZONES) { const [cx, cz] = P(sgn * x, sgn * z); g.strokeStyle = '#d8d8d8'; g.lineWidth = 3; rr(g, cx - 0.46 * S, cz - 0.6 * S, 0.92 * S, 1.2 * S, 11); g.stroke(); g.fillStyle = 'rgba(0,0,0,.25)'; g.fill(); }
     }
     const [, cy] = P(0, 0); g.fillStyle = '#ffffff'; g.fillRect(30, cy - 2, w - 60, 4);
     g.filter = 'none';
@@ -394,13 +398,13 @@ function buildTable() {
   mesh(felt, M.felt, 0, -0.02, 0, scene, false);
   mesh(ringGeo(MAT_W + 0.14, MAT_D + 0.14, 0.42, 0.08, 0.025), M.gold, 0, -0.02, 0, scene, false);
   // 중앙 문장 메달
-  const eg = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 64);
+  const eg = new THREE.CylinderGeometry(0.34, 0.34, 0.05, 64);
   emblem = mesh(eg, [M.gold, new THREE.MeshStandardMaterial({ map: emblemTex(), metalness: 0.85, roughness: 0.3 }), M.gold], 0, 0.025, 0);
   mesh(new THREE.TorusGeometry(0.46, 0.025, 12, 64).rotateX(Math.PI / 2), M.gold, 0, 0.03, 0);
 }
-export const slotPos = (kind, sgn, i) => kind === 'm' ? new THREE.Vector3(sgn * (i - 1), 0.085, sgn * 1) : new THREE.Vector3(sgn * (i === 0 ? -2 : 2), 0.085, sgn * 2);
-const gravePos = sgn => new THREE.Vector3(sgn * -2, 0.02, sgn * 1);
-const deckPos = sgn => new THREE.Vector3(sgn * 2, 0.02, sgn * 1);
+export const slotPos = (kind, sgn, i) => kind === 'm' ? new THREE.Vector3(sgn * (i - 1) * LAY.COL, 0.085, sgn * LAY.ROW_M) : new THREE.Vector3(sgn * (i === 0 ? -LAY.SIDE_X : LAY.SIDE_X), 0.085, sgn * LAY.ROW_G);
+const gravePos = sgn => new THREE.Vector3(sgn * -LAY.SIDE_X, 0.02, sgn * LAY.ROW_M);
+const deckPos = sgn => new THREE.Vector3(sgn * LAY.SIDE_X, 0.02, sgn * LAY.ROW_M);
 const slotRim = ringGeo(0.88, 1.14, 0.1, 0.035, 0.025, 0.006);
 const slotHitGeo = new THREE.PlaneGeometry(0.9, 1.16).rotateX(-Math.PI / 2);
 const trayGeo = ringGeo(0.92, 1.18, 0.12, 0.06, 0.04, 0.008);
@@ -418,10 +422,10 @@ function buildBoard() {
       st.position.copy(pos); st.scale.y = 0.001; st.visible = false; st.castShadow = true; scene.add(st);
       stacks[`${sgn}|${k}`] = st;
       const lb = textSprite(k === 'grave' ? '묘지' : '덱', { size: 0.2, color: k === 'grave' ? '#d6c4ff' : '#ffe7a8' });
-      lb.position.set(pos.x, 0.55, pos.z); scene.add(lb); labels[`${sgn}|${k}`] = lb;
+      lb.position.set(pos.x, 0.5, pos.z); scene.add(lb); labels[`${sgn}|${k}`] = lb;
     }
     // 턴 표시 빛줄기 (내 턴에 금빛으로 켜짐)
-    for (const zOff of [2.75, 5.32]) {
+    for (const zOff of [LAY.ROW_G + 0.78, 5.32]) {
       const sm = new THREE.MeshStandardMaterial({ color: '#2a1a08', emissive: '#ffc25a', emissiveIntensity: 0, roughness: 0.4, metalness: 0.5 });
       const strip = mesh(new RoundedBoxGeometry(zOff > 5 ? 7.4 : 5.2, 0.03, 0.06, 2, 0.012), sm, 0, 0.006, sgn * zOff, scene, false);
       turnStrips[sgn].push(sm);

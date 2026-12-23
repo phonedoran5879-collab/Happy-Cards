@@ -20,7 +20,7 @@ const storage = createStorage({ dataDir: DATA_DIR, mongoUri: process.env.MONGODB
 const RULES = { PITY: 40, MARKET_FEE: 0.05, MAX_LISTINGS: 30,
   WIN_SCORE: 5, DRAW: 5, FIELD_M: 3, FIELD_G: 2,
   DECK_MIN: 5, DECK_MAX: 30, START_COINS: 500,
-  WIN_REWARD: 150, LOSE_REWARD: 50, DRAW_REWARD: 100, TURN_LIMIT: 60, RECONNECT_SEC: 120,
+  WIN_REWARD: 400, LOSE_REWARD: 80, DRAW_REWARD: 200, POINT_BONUS: 30, PERFECT_BONUS: 300, STREAK_BONUS: 60, STREAK_MAX: 10, TOURNEY_WIN_BONUS: 300, TURN_LIMIT: 60, RECONNECT_SEC: 120,
 };
 
 /* ---------- 효과 정의 (클라이언트도 /api/meta 로 받아 씀) ---------- */
@@ -464,7 +464,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v7.2 (2026-12-23 무승부)';
+const APP_VERSION = 'v7.3 (2026-12-23 판배치·보상·음악수정)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -1232,9 +1232,26 @@ function finish(g, w, reason) {
   if (g.phase === 'over') return;
   const draw = w === -1;
   g.phase = 'over'; g.winner = w; g.draw = draw; g.overReason = reason; g.pending = []; g.rewards = [0, 0]; g.drawOffer = null;
+  g.rewardDetail = [[], []];
+  const quit = /항복|나감|끊김/.test(reason);
   g.players.forEach((pl, i) => {
     const u = db.users[pl.uid]; if (!u) return;
-    const r = draw ? RULES.DRAW_REWARD : i === w ? RULES.WIN_REWARD : RULES.LOSE_REWARD;
+    const my = g.sides[i] ? g.sides[i].score : 0, op = g.sides[1 - i] ? g.sides[1 - i].score : 0, D = g.rewardDetail[i];
+    const add = (label, v) => { if (v > 0) D.push([label, v]); };
+    if (draw) { add('무승부', RULES.DRAW_REWARD); add(`격파 ${my}점`, my * RULES.POINT_BONUS); u.streak = 0; }
+    else if (i === w) {
+      u.streak = (u.streak || 0) + 1;
+      add('승리', RULES.WIN_REWARD);
+      add(`격파 ${my}점`, my * RULES.POINT_BONUS);
+      if (op === 0 && !quit) add('🌟 퍼펙트 승리 (상대 0점)', RULES.PERFECT_BONUS);
+      if (u.streak >= 2) add(`🔥 ${u.streak}연승`, Math.min(u.streak - 1, RULES.STREAK_MAX) * RULES.STREAK_BONUS);
+      if (g.tourney) add('🏆 토너먼트 승리', RULES.TOURNEY_WIN_BONUS);
+    } else {
+      u.streak = 0;
+      add('참가', RULES.LOSE_REWARD);
+      if (!quit) add(`격파 ${my}점`, my * RULES.POINT_BONUS);
+    }
+    const r = D.reduce((a, [, v]) => a + v, 0);
     u.coins += r; g.rewards[i] = r;
     if (draw) u.draws = (u.draws || 0) + 1; else if (i === w) u.wins++; else u.losses++;
   });
@@ -1551,7 +1568,7 @@ function view(g, me) {
   return {
     code: g.code, phase: g.phase, me, first: g.first, turn: g.turn, turnNo: g.turnNo,
     magicUsed: g.magicUsed, magicLeft: g.phase === 'battle' ? Math.max(0, magicLimit(g) - g.magicUsed) : 0,
-    winner: g.winner, overReason: g.overReason, rewards: g.rewards,
+    winner: g.winner, overReason: g.overReason, rewards: g.rewards, rewardDetail: g.rewardDetail ? g.rewardDetail[me] : null,
     pending: g.pending[0] || null, placer: g.phase === 'place' ? g.placeOrder[g.placeIdx] : -1,
     rpsMine: !!g.rps[me], rpsOpp: !!g.rps[1 - me], rpsLast: g.rpsLast,
     players: g.players.map(p => ({ name: p.name, connected: p.connected, title: (db.users[p.uid] || {}).title || '' })),

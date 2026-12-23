@@ -4,7 +4,7 @@ export let muted = localStorage.getItem('ca_mute') === '1';
 export function setMuted(v) { muted = v; localStorage.setItem('ca_mute', v ? '1' : '0'); }
 function ctx() {
   if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = 0.5; master.connect(ac.destination); }
-  if (ac.state === 'suspended') ac.resume();
+  if (ac.state !== 'running') ac.resume().catch(() => {});
   return ac;
 }
 export function audio() { return ctx(); }

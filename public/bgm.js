@@ -6,6 +6,7 @@ const LS_OFF = 'hc_bgm_off', LS_VOL = 'hc_bgm_vol';
 export let bgmOff = localStorage.getItem(LS_OFF) === '1';
 export let bgmVol = +(localStorage.getItem(LS_VOL) || 0.55);
 
+let lastErr = "";
 let A = null, out, muffle, comp, duckG, rev, dly, noiseBuf;
 let track = null, want = null, step = 0, nextT = 0, timer = null, intensity = 1, fadeTimer = null;
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
@@ -33,7 +34,7 @@ function setup() {
   return true;
 }
 // 브라우저 자동재생 정책: 첫 터치/클릭 때 오디오를 깨움
-const unlock = () => { if (want && !bgmOff) { setup(); if (A.state === 'suspended') A.resume(); if (!track) start(want); } };
+const unlock = () => { if (want && !bgmOff && !muted) { setup(); if (A.state !== 'running') A.resume().catch(() => {}); if (!track) start(want); } };
 addEventListener('pointerdown', unlock, { passive: true }); addEventListener('keydown', unlock);
 
 /* ---------------- 악기 ---------------- */
@@ -205,18 +206,28 @@ function playStep(t, s) {
   }
 }
 
+// 화면(3D)이 무거워 타이머가 늦게 와도 끊기지 않게: 기기 상태에 맞춰 미리 예약하는 시간을 늘림
+let lastTick = 0, ahead = 0.35;
 function tick() {
   if (!A || !track) return;
-  const spb = 60 / TRACKS[track].bpm / 4;
-  if (nextT < A.currentTime - 0.2) nextT = A.currentTime + 0.05;   // 탭이 쉬다 돌아오면 따라잡지 않고 이어감
-  while (nextT < A.currentTime + 0.15) { try { playStep(nextT, step); } catch (e) {} nextT += spb; step++; }
+  if (A.state !== 'running') { A.resume().catch(() => {}); return; }
+  const now = performance.now(), gap = lastTick ? (now - lastTick) / 1000 : 0; lastTick = now;
+  ahead = Math.min(1.5, Math.max(0.35, ahead * 0.995, gap * 1.8));
+  const spb = 60 / TRACKS[track].bpm / 4, t = A.currentTime;
+  // 늦었으면 박자 칸을 지키면서 건너뜀 (몰아서 한꺼번에 울리지 않음)
+  if (nextT < t) { const miss = Math.ceil((t - nextT) / spb); nextT += miss * spb; step += miss; }
+  while (nextT < t + ahead) { try { playStep(nextT, step); } catch (e) { lastErr = String(e); } nextT += spb; step++; }
 }
+// 다른 앱에 갔다 오거나 화면이 꺼졌다 켜지면 오디오를 다시 깨움 (iOS 'interrupted' 포함)
+document.addEventListener('visibilitychange', () => { if (!document.hidden && A && track && A.state !== 'running') A.resume().catch(() => {}); });
 function level() { return muted || bgmOff ? 0 : bgmVol * 0.6; }
 function start(name) {
   if (!setup()) return;
-  track = name; step = 0; nextT = A.currentTime + 0.08;
+  if (A.state !== 'running') A.resume().catch(() => {});
+  clearTimeout(fadeTimer);
+  track = name; step = 0; nextT = A.currentTime + 0.08; lastTick = 0;
   dly.delayTime.value = 60 / TRACKS[name].bpm * 0.75;
-  out.gain.cancelScheduledValues(A.currentTime); out.gain.setValueAtTime(0.0001, A.currentTime); out.gain.linearRampToValueAtTime(level(), A.currentTime + 1.2);
+  out.gain.cancelScheduledValues(A.currentTime); out.gain.setValueAtTime(0.0001, A.currentTime); out.gain.linearRampToValueAtTime(level(), A.currentTime + 0.5);
   if (!timer) timer = setInterval(tick, 25);
 }
 // 화면에 맞는 곡 틀기 (같은 곡이면 그대로)
@@ -231,6 +242,7 @@ export function play(name) {
   fadeTimer = setTimeout(() => start(want), 650);
 }
 export function stop() {
+  clearTimeout(fadeTimer);
   if (timer) { clearInterval(timer); timer = null; }
   if (A && out) { out.gain.cancelScheduledValues(A.currentTime); out.gain.setValueAtTime(out.gain.value, A.currentTime); out.gain.linearRampToValueAtTime(0.0001, A.currentTime + 0.4); }
   track = null;
@@ -251,3 +263,4 @@ export function duck(sec = 0.6, to = 0.25) {
 export function setOff(v) { bgmOff = v; localStorage.setItem(LS_OFF, v ? '1' : '0'); if (v) stop(); else if (want) { setup(); A.resume(); start(want); } }
 export function setVol(v) { bgmVol = v; localStorage.setItem(LS_VOL, String(v)); if (A && track) { out.gain.cancelScheduledValues(A.currentTime); out.gain.setValueAtTime(level(), A.currentTime); } }
 export function refresh() { if (muted || bgmOff) stop(); else if (want && !track) { setup(); A.resume(); start(want); } }
+export const _dbg = () => ({ lastErr, step, track, want, timer: !!timer, state: A && A.state, gain: out && +out.gain.value.toFixed(3), muff: muffle && Math.round(muffle.frequency.value), bgmOff, muted, vol: bgmVol });

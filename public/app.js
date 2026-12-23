@@ -612,7 +612,8 @@ function showOver(v) {
   const op = $('#over-panel'); op.innerHTML = ''; op.classList.add('hidden'); setTimeout(() => op.classList.remove('hidden'), 1800);
   op.append(h('div', { class: 'ot px', style: `color:${draw ? '#bfe3ff' : win ? '#ffd77a' : '#ff8a7a'}` }, draw ? '🤝 무승부' : win ? '🏆 승리!' : '패배…'),
     h('div', {}, v.overReason),
-    h('div', { class: 'coins' }, `+💰 ${v.rewards ? v.rewards[myIdx] : 0}`),
+    h('div', { class: 'coins rw-total' }, `+💰 ${v.rewards ? v.rewards[myIdx] : 0}`),
+    v.rewardDetail && v.rewardDetail.length ? h('div', { class: 'rw-list' }, ...v.rewardDetail.map(([l, c]) => h('div', { class: 'rw-it' }, h('span', {}, l), h('b', {}, `+${c}`)))) : '',
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => op.classList.add('hidden') }, '필드 보기'), h('button', { class: 'gold', onclick: leaveGame }, '로비로')));
 }
 function leaveGame() {
