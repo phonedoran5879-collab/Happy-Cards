@@ -304,7 +304,10 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-app.use(express.static(path.join(__dirname, 'public')));
+const APP_VERSION = 'v6 (2026-12-23 구글로그인·이름무제한)';
+app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
+// 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
+app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 const auth = (req, res, next) => { const u = userByToken(req.get('x-token')); if (!u) return bad(res, '로그인이 필요합니다', 401); req.user = u; next(); };
 const adminTokens = new Set();
@@ -1142,7 +1145,7 @@ async function start() {
   db.users = db.users || {}; db.cards = db.cards || {}; db.packs = db.packs || {}; db.starter = db.starter || [];
   rebuildTokens();
   console.log(`카드 ${Object.keys(db.cards).length}종 · 유저 ${Object.keys(db.users).length}명 · 카드팩 ${Object.keys(db.packs).length}개 불러옴`);
-  server.listen(PORT, () => console.log(`HAPPY CARD 서버 실행: http://localhost:${PORT}  (운영자 비번: ${process.env.ADMIN_PASSWORD ? '환경변수' : '기본값 admin1234'})`));
+  server.listen(PORT, () => console.log(`HAPPY CARD ${APP_VERSION} 서버 실행: http://localhost:${PORT}  (운영자 비번: ${process.env.ADMIN_PASSWORD ? '환경변수' : '기본값 admin1234'})`));
 }
 if (require.main === module) start().catch(e => { console.error('시작 실패', e); process.exit(1); });
 module.exports = { start, storage };

@@ -79,6 +79,7 @@ function confetti(x, y, colors, n = 60, power = 1) {
 }
 async function boot() {
   makeSparkles(); initGoogle();
+  fetch('/api/version').then(r => r.json()).then(j => { $('#ver').textContent = '버전 ' + j.version; }).catch(() => {});
   B.init($('#gl'));
   B.onPick(onBoardPick); B.onContext(h => openViewerByHit(h)); B.onHover(onHoverCard);
   muteIcon(); qIcon();
