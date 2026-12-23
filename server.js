@@ -20,7 +20,7 @@ const storage = createStorage({ dataDir: DATA_DIR, mongoUri: process.env.MONGODB
 const RULES = { PITY: 40, MARKET_FEE: 0.05, MAX_LISTINGS: 30,
   WIN_SCORE: 5, DRAW: 5, FIELD_M: 3, FIELD_G: 2,
   DECK_MIN: 5, DECK_MAX: 30, START_COINS: 500,
-  WIN_REWARD: 150, LOSE_REWARD: 50, RECONNECT_SEC: 120,
+  WIN_REWARD: 150, LOSE_REWARD: 50, DRAW_REWARD: 100, TURN_LIMIT: 60, RECONNECT_SEC: 120,
 };
 
 /* ---------- 효과 정의 (클라이언트도 /api/meta 로 받아 씀) ---------- */
@@ -334,7 +334,7 @@ function giveCard(u, id, n = 1, src = 'gift') {
 function statsOf(u) {
   const st = u.st || {}, prints = u.prints || [];
   return {
-    pulls: st.pulls || 0, wins: u.wins || 0, games: (u.wins || 0) + (u.losses || 0),
+    pulls: st.pulls || 0, wins: u.wins || 0, games: (u.wins || 0) + (u.losses || 0) + (u.draws || 0),
     unique: Object.keys(u.collection).filter(id => db.cards[id]).length,
     lr: Object.keys(u.collection).filter(id => db.cards[id] && db.cards[id].rarity === 'LR').length,
     variants: prints.filter(p => p.v).length, serial1: prints.filter(p => p.n === 1).length,
@@ -447,7 +447,7 @@ function issueToken(u) {
   return t;
 }
 const kstDay = (off = 0) => new Date(Date.now() + 9 * 3600e3 + off * 86400e3).toISOString().slice(0, 10);
-const pubUser = u => ({ id: u.id, name: u.name, coins: u.coins, collection: u.collection, deck: u.deck, wins: u.wins, losses: u.losses, google: !!u.googleSub, hasPassword: !!u.hash,
+const pubUser = u => ({ id: u.id, name: u.name, coins: u.coins, collection: u.collection, deck: u.deck, wins: u.wins, losses: u.losses, draws: u.draws || 0, google: !!u.googleSub, hasPassword: !!u.hash,
   prints: u.prints || [], show: u.show || {}, tickets: u.tickets || 0, title: u.title || '', titles: u.titles || [], claimed: u.claimed || [], packDone: u.packDone || [],
   pity: u.pity || {}, stats: statsOf(u), daily: { ...(u.daily || {}), canClaim: (u.daily || {}).last !== kstDay() } });
 function cleanDeck(u) {
@@ -464,7 +464,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v7 (2026-12-23 함정·거래소·토너먼트·시리얼)';
+const APP_VERSION = 'v7.2 (2026-12-23 무승부)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -792,6 +792,12 @@ function advanceTourney(t) {
   for (let i = 0; i < winners.length; i += 2) next.push({ a: winners[i], b: winners[i + 1] || null, w: null, code: null });
   t.rounds.push(next); tourneyRooms(t);
 }
+function tourneyRematch(g) {
+  const t = (db.tourneys || {})[g.tourney.tid]; if (!t || t.status !== 'running') return;
+  const m = t.rounds[g.tourney.r] && t.rounds[g.tourney.r][g.tourney.i]; if (!m || m.w) return;
+  m.draws = (m.draws || 0) + 1; m.code = null;
+  setTimeout(() => tourneyRooms(t), 3000);
+}
 function tourneyResult(g, winUid) {
   const t = (db.tourneys || {})[g.tourney.tid]; if (!t || t.status !== 'running') return;
   const m = t.rounds[g.tourney.r] && t.rounds[g.tourney.r][g.tourney.i]; if (!m || m.w) return;
@@ -1105,17 +1111,38 @@ function tidyPending(g) {
     used[pd.side]++; return true;
   });
 }
+// 승패 판정 — 동시에 조건이 겹치면 무승부까지 공정하게
 function checkWin(g) {
   if (g.phase !== 'battle') return;
-  for (const p of [g.turn, 1 - g.turn]) if (g.sides[p].score >= RULES.WIN_SCORE) return finish(g, p, `${RULES.WIN_SCORE}점 달성`);
-  for (const p of [g.turn, 1 - g.turn]) {
-    const s = g.sides[p];
-    if (!s.field.m.some(Boolean) && !s.reserveM.length) return finish(g, 1 - p, '상대 몬스터 전멸');
+  const [a, b] = g.sides, W = RULES.WIN_SCORE;
+  const reachA = a.score >= W, reachB = b.score >= W;
+  if (reachA || reachB) {
+    if (reachA && reachB) {               // 한 번에 둘 다 5점 도달 (가시·반격·광역·복수 등)
+      if (a.score === b.score) return finish(g, -1, `동시에 ${W}점 달성`);
+      return finish(g, a.score > b.score ? 0 : 1, `동시 달성 — 점수 ${Math.max(a.score, b.score)} : ${Math.min(a.score, b.score)}`);
+    }
+    return finish(g, reachA ? 0 : 1, `${W}점 달성`);
   }
+  const gone = g.sides.map(s => !s.field.m.some(Boolean) && !s.reserveM.length);
+  if (gone[0] && gone[1]) {               // 양쪽 몬스터가 동시에 전멸
+    if (a.score === b.score) return finish(g, -1, '양쪽 몬스터 동시 전멸');
+    return finish(g, a.score > b.score ? 0 : 1, `양쪽 동시 전멸 — 점수 ${Math.max(a.score, b.score)} : ${Math.min(a.score, b.score)}`);
+  }
+  if (gone[0] || gone[1]) return finish(g, gone[0] ? 1 : 0, '상대 몬스터 전멸');
+}
+// 턴 제한: 끝없이 이어지는 판 방지 (점수 높은 쪽 승, 같으면 무승부)
+function checkTurnLimit(g) {
+  if (g.phase !== 'battle' || g.turnNo <= RULES.TURN_LIMIT) return false;
+  const [a, b] = g.sides;
+  if (a.score === b.score) finish(g, -1, `${RULES.TURN_LIMIT}턴 종료 — 점수 동점`);
+  else finish(g, a.score > b.score ? 0 : 1, `${RULES.TURN_LIMIT}턴 종료 — 점수 ${Math.max(a.score, b.score)} : ${Math.min(a.score, b.score)}`);
+  return true;
 }
 const magicLimit = g => 1 + g.magicBonus + g.sides[g.turn].field.m.filter(m => m && tv(m, 'manaflow')).length;
 function startTurn(g) {
-  g.turnNo++; g.magicUsed = 0; g.magicBonus = 0;
+  g.turnNo++; g.magicUsed = 0; g.magicBonus = 0; g.drawOffer = null;
+  if (checkTurnLimit(g)) return;
+  if (g.turnNo === RULES.TURN_LIMIT - 9) log(g, `⏳ ${RULES.TURN_LIMIT}턴에 끝나요 — 남은 턴 10! (점수 높은 쪽 승리, 같으면 무승부)`);
   const p = g.turn, s = g.sides[p];
   fx(g, { t: 'turn', side: p, no: g.turnNo });
   log(g, `── ${pn(g, p)}의 턴 (${g.turnNo}) ──`);
@@ -1200,17 +1227,21 @@ function trapEffect(g, side, tc, ctx, trigger) {
   return false;
 }
 
+// w = 0/1 승자, -1 = 무승부
 function finish(g, w, reason) {
   if (g.phase === 'over') return;
-  g.phase = 'over'; g.winner = w; g.overReason = reason; g.pending = []; g.rewards = [0, 0];
+  const draw = w === -1;
+  g.phase = 'over'; g.winner = w; g.draw = draw; g.overReason = reason; g.pending = []; g.rewards = [0, 0]; g.drawOffer = null;
   g.players.forEach((pl, i) => {
     const u = db.users[pl.uid]; if (!u) return;
-    const r = i === w ? RULES.WIN_REWARD : RULES.LOSE_REWARD;
+    const r = draw ? RULES.DRAW_REWARD : i === w ? RULES.WIN_REWARD : RULES.LOSE_REWARD;
     u.coins += r; g.rewards[i] = r;
-    if (i === w) u.wins++; else u.losses++;
+    if (draw) u.draws = (u.draws || 0) + 1; else if (i === w) u.wins++; else u.losses++;
   });
-  save(); fx(g, { t: 'over', winner: w }); log(g, `🏆 ${pn(g, w)} 승리! (${reason})`);
-  if (g.tourney && g.players[w]) { log(g, '🏆 토너먼트 결과가 기록되었습니다'); tourneyResult(g, g.players[w].uid); }
+  save(); fx(g, { t: 'over', winner: w, draw });
+  log(g, draw ? `🤝 무승부! (${reason})` : `🏆 ${pn(g, w)} 승리! (${reason})`);
+  if (g.tourney && draw) { log(g, '🏆 토너먼트는 승자가 필요해요 — 재경기 방이 열립니다'); tourneyRematch(g); }
+  else if (g.tourney && g.players[w]) { log(g, '🏆 토너먼트 결과가 기록되었습니다'); tourneyResult(g, g.players[w].uid); }
   setTimeout(() => {
     if (rooms.get(g.code) !== g) return;
     g.players.forEach(pl => { if (userRoom.get(pl.uid) === g.code) userRoom.delete(pl.uid); });
@@ -1374,6 +1405,15 @@ function act(g, p, a) {
   if (g.phase === 'waiting') E('상대를 기다리는 중입니다');
   const me = g.sides[p], op = g.sides[1 - p];
   if (a.type === 'surrender') { log(g, `${pn(g, p)} 항복`); finish(g, 1 - p, '항복'); return; }
+  if (a.type === 'draw_offer') {
+    if (g.phase !== 'battle') E('대전 중에만 할 수 있어요');
+    if (g.drawOffer === 1 - p) { log(g, `🤝 ${pn(g, p)} 무승부 수락`); finish(g, -1, '서로 합의'); return; }
+    if (g.drawOffer === p) E('이미 무승부를 제안했어요');
+    g.drawAsked = g.drawAsked || [0, 0];
+    if (g.drawAsked[p] >= 3) E('무승부 제안은 한 판에 3번까지예요');
+    g.drawAsked[p]++; g.drawOffer = p; log(g, `🤝 ${pn(g, p)} 님이 무승부를 제안했어요`); return;
+  }
+  if (a.type === 'draw_decline') { if (g.drawOffer === 1 - p) { g.drawOffer = null; log(g, `${pn(g, p)} 님이 무승부를 거절했어요`); } return; }
 
   if (g.phase === 'rps') {
     if (a.type !== 'rps' || !['r', 'p', 's'].includes(a.choice)) E('가위바위보를 내주세요');
@@ -1516,6 +1556,7 @@ function view(g, me) {
     rpsMine: !!g.rps[me], rpsOpp: !!g.rps[1 - me], rpsLast: g.rpsLast,
     players: g.players.map(p => ({ name: p.name, connected: p.connected, title: (db.users[p.uid] || {}).title || '' })),
     tourney: g.tourney ? ((db.tourneys || {})[g.tourney.tid] || {}).name || '' : '',
+    draw: !!g.draw, drawOffer: g.drawOffer == null ? -1 : g.drawOffer, turnLimit: RULES.TURN_LIMIT,
     sides: g.sides.map((s, i) => ({
       score: s.score, deckM: s.deckM.length, deckG: s.deckG.length, placed: s.placed,
       field: { m: s.field.m.map(m => mon(m, i)), g: s.field.g.map(m => mag(m, i)) },

@@ -2,6 +2,8 @@ import { state as CS, cardEl, describe, statusList, PATTERN_NAMES, PALETTE_NAMES
 import { openDraw } from './draw.js';
 import * as B from './scene.js';
 import { sfx, muted, setMuted } from './sound.js';
+import * as BGM from './bgm.js';
+import { openFit } from './fitart.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -62,6 +64,8 @@ function show(name) {
   document.body.classList.toggle('hud-on', name === 'game');
   $$('.screen').forEach(s => s.classList.toggle('on', s.id === 'scr-' + name));
   B.setMode(name === 'game' ? 'game' : 'menu');
+  if (name !== 'login') BGM.play(name === 'game' ? 'battle' : 'menu');
+  if (name !== 'game') { BGM.setOpen(true); BGM.setIntensity(1); }
 }
 const muteIcon = () => { $('#btn-mute').textContent = muted ? '🔇' : '🔊'; $('#b-mute2').textContent = muted ? '🔇' : '🔊'; };
 
@@ -157,7 +161,17 @@ $('#btn-login').onclick = () => doAuth(false);
 $('#btn-register').onclick = () => doAuth(true);
 $('#li-pass').addEventListener('keydown', e => { if (e.key === 'Enter') doAuth(false); });
 $('#btn-logout').onclick = () => { try { window.google && google.accounts.id.disableAutoSelect(); } catch (e) {} localStorage.removeItem('ca_token'); token = null; ME = null; if (socket) socket.disconnect(); socket = null; show('login'); };
-$('#btn-mute').onclick = $('#b-mute2').onclick = () => { setMuted(!muted); muteIcon(); };
+$('#btn-mute').onclick = $('#b-mute2').onclick = () => { setMuted(!muted); muteIcon(); BGM.refresh(); };
+// 🎵 배경음악: 누를 때마다 크게 → 보통 → 작게 → 끔
+const BGM_STEPS = [[0.85, '🎵 크게'], [0.55, '🎵 보통'], [0.3, '🎵 작게'], [0, '🎵 끔']];
+const bgmIcon = () => { const t = BGM.bgmOff ? '🎵̸' : '🎵'; $('#btn-bgm').textContent = t; $('#b-bgm2').textContent = t; $('#btn-bgm').classList.toggle('off', BGM.bgmOff); $('#b-bgm2').classList.toggle('off', BGM.bgmOff); };
+$('#btn-bgm').onclick = $('#b-bgm2').onclick = () => {
+  const cur_ = BGM.bgmOff ? 3 : BGM_STEPS.findIndex(x => Math.abs(x[0] - BGM.bgmVol) < 0.05);
+  const [v, label] = BGM_STEPS[(cur_ + 1) % 4];
+  if (v === 0) BGM.setOff(true); else { BGM.setVol(v); if (BGM.bgmOff) BGM.setOff(false); }
+  toast('배경음악: ' + label.replace('🎵 ', '')); bgmIcon();
+};
+bgmIcon();
 const QN = { high: '높음', mid: '중간', low: '낮음' };
 function qIcon() { $('#btn-q').textContent = `그래픽: ${QN[B.quality]}`; }
 $('#btn-q').onclick = () => { const order = ['high', 'mid', 'low']; B.setQuality(order[(order.indexOf(B.quality) + 1) % 3]); qIcon(); toast(`그래픽 품질: ${QN[B.quality]}`); };
@@ -234,7 +248,7 @@ function onState(v, fx) {
     lastTurnNo = -1; lastPhase = ''; overShown = false; placeSel = { m: new Set(), g: new Set() }; lastDrawn = 0; trayKey = ''; seenTray = new Set();
     $('#over-panel').classList.add('hidden'); $('#log-panel').classList.add('hidden');
   }
-  chain = chain.then(() => B.playFx(fx || [], myIdx)).then(() => { B.sync(v, myIdx); renderHud(v); }).catch(e => console.error(e));
+  chain = chain.then(() => { combo = [0, 0]; return B.playFx(fx || [], myIdx); }).then(() => { B.sync(v, myIdx); renderHud(v); }).catch(e => console.error(e));
 }
 function banner(text, kind = '') {
   const b = $('#big-banner'); b.innerHTML = ''; b.className = 'px ' + kind; b.append(h('i', { class: 'bn-lines' }), h('span', {}, text)); void b.offsetWidth; b.classList.add('go');
@@ -255,8 +269,13 @@ function speedLines(n = 26) {
   for (let i = 0; i < n; i++) w.append(h('i', { style: `top:${Math.random() * 100}%;animation-delay:${Math.random() * 0.25}s;width:${30 + Math.random() * 50}%;opacity:${0.3 + Math.random() * 0.6}` }));
   return w;
 }
+// 점수 핍 (연출 중 실시간으로도 올라감)
+function setPips(el, n) { const old = +(el.dataset.n || 0); el.dataset.n = n; el.innerHTML = ''; for (let i = 0; i < CS.META.rules.WIN_SCORE; i++) el.append(h('div', { class: 'pip' + (i < n ? ' on' : '') + (i < n && i >= old && old <= n && cur === 'game' && el.dataset.init ? ' pop' : '') })); el.dataset.init = 1; }
+let combo = [0, 0];
+const COMBO = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUADRA KILL', 'PENTA KILL'];
 async function onFxEvent(f) {
   if (cur !== 'game') return;
+  if (['trap', 'death', 'crit', 'ability', 'negate'].includes(f.t)) BGM.duck(f.t === 'trap' ? 1.6 : 0.8, f.t === 'trap' ? 0.12 : 0.35);
   const mine = f.side === myIdx;
   switch (f.t) {
     case 'trap': {
@@ -283,7 +302,19 @@ async function onFxEvent(f) {
       fxNode('magicz', 1100, h('div', { class: 'mz-rays' }), h('div', { class: 'mz-card' }, img), h('div', { class: 'mz-name' }, '✦ ' + f.name));
       break;
     }
-    case 'death': fxNode('ko ' + (f.side === myIdx ? 'bad' : 'good'), 1000, h('div', { class: 'ko-txt', 'data-t': '격파!' }, '격파!'), h('div', { class: 'ko-sub' }, f.side === myIdx ? '아군이 쓰러졌다' : '+1 POINT')); setTimeout(() => sfx('ko'), 80); break;
+    case 'death': {
+      // 쓰러진 카드마다 상대에게 1점 — 한 번에 여러 장이면 콤보!
+      const n = ++combo[f.side], scorer = 1 - f.side, el = $(scorer === myIdx ? '#h-me-pips' : '#h-op-pips');
+      setPips(el, Math.min(CS.META.rules.WIN_SCORE, +(el.dataset.n || 0) + 1));
+      const good = f.side !== myIdx, big = n >= 2;
+      fxNode('ko ' + (good ? 'good' : 'bad') + (big ? ' combo' : ''), big ? 1300 : 1000,
+        big ? h('div', { class: 'combo-txt' }, COMBO[Math.min(n, 5)] || `${n} KILL`) : '',
+        h('div', { class: 'ko-txt', 'data-t': '격파!' }, '격파!'),
+        h('div', { class: 'ko-sub' }, good ? (big ? `+1 POINT · 이번 공격 총 +${n}점!` : '+1 POINT') : (big ? `아군 ${n}장째 쓰러졌다 · 상대 +${n}점` : '아군이 쓰러졌다 · 상대 +1점')));
+      setTimeout(() => sfx('ko'), 80);
+      if (big) setTimeout(() => sfx(good ? 'fanfare' : 'lose'), 250);
+      break;
+    }
     case 'crit': fxNode('crit', 800, h('div', { class: 'cr-txt' }, 'CRITICAL!')); break;
     case 'negate': fxNode('negz', 800, h('div', { class: 'ng-hex' }), h('div', { class: 'ng-txt' }, f.label || '무효!')); break;
     case 'revive': fxNode('revz', 900, h('div', { class: 'rv-txt' }, '부활!')); break;
@@ -300,7 +331,10 @@ function renderHud(v) {
   const P = v.players;
   $('#h-me-name').innerHTML = ''; $('#h-me-name').append(P[myIdx].title ? h('span', { class: 'ttl' }, P[myIdx].title) : '', P[myIdx].name, ' (나)', v.tourney ? h('span', { class: 'tour-tag' }, '🏆 ' + v.tourney) : '');
   $('#h-op-name').innerHTML = ''; $('#h-op-name').append(P[1 - myIdx] && P[1 - myIdx].title ? h('span', { class: 'ttl' }, P[1 - myIdx].title) : '', P[1 - myIdx] ? P[1 - myIdx].name : '?', P[1 - myIdx] && !P[1 - myIdx].connected ? h('span', { class: 'off' }, '연결 끊김') : '');
-  const pips = (el, n) => { const old = +(el.dataset.n || 0); el.dataset.n = n; el.innerHTML = ''; for (let i = 0; i < CS.META.rules.WIN_SCORE; i++) el.append(h('div', { class: 'pip' + (i < n ? ' on' : '') + (i < n && i >= old && old <= n && cur === 'game' && el.dataset.init ? ' pop' : '') })); el.dataset.init = 1; };
+  const pips = setPips;
+  BGM.setIntensity(Math.max(me.score, op.score) >= CS.META.rules.WIN_SCORE - 1 ? 2 : 1);
+  BGM.setOpen(v.phase !== 'battle' || v.turn === myIdx);
+  const _unused = (el, n) => { const old = +(el.dataset.n || 0); el.dataset.n = n; el.innerHTML = ''; for (let i = 0; i < CS.META.rules.WIN_SCORE; i++) el.append(h('div', { class: 'pip' + (i < n ? ' on' : '') + (i < n && i >= old && old <= n && cur === 'game' && el.dataset.init ? ' pop' : '') })); el.dataset.init = 1; };
   pips($('#h-me-pips'), me.score); pips($('#h-op-pips'), op.score);
   const cnt = s => Array.isArray(s) ? s.length : s;
   $('#h-me-sub').textContent = `덱 ${me.deckM}/${me.deckG} · 예비 ${cnt(me.reserveM)}/${cnt(me.reserveG)} · 묘지 ${me.grave.length}`;
@@ -310,10 +344,20 @@ function renderHud(v) {
   $('.pbox.op').classList.toggle('turn', v.phase === 'battle' && v.turn !== myIdx);
   const pill = $('#turn-pill');
   pill.className = 'hud-i' + (myTurn ? ' mine' : '');
-  pill.textContent = v.phase === 'battle' ? (myTurn ? `나의 턴 · ${v.turnNo}` : `상대의 턴 · ${v.turnNo}`) : ({ rps: '가위바위보', draw: '카드 뽑기', place: '카드 배치', over: '게임 종료' }[v.phase] || '');
+  const left = v.turnLimit ? v.turnLimit - v.turnNo + 1 : 99;
+  pill.textContent = v.phase === 'battle' ? (myTurn ? `나의 턴 · ${v.turnNo}` : `상대의 턴 · ${v.turnNo}`) + (left <= 10 ? ` · ⏳ 남은 턴 ${left}` : '') : ({ rps: '가위바위보', draw: '카드 뽑기', place: '카드 배치', over: '게임 종료' }[v.phase] || '');
   B.setLamps(v.phase === 'battle' ? (myTurn ? 1 : -1) : 0);
 
   if (v.phase !== lastPhase) { if (PHASE_BANNER[v.phase]) { banner(PHASE_BANNER[v.phase]); sfx('turn'); } lastPhase = v.phase; clearSel(); }
+  // 무승부 제안
+  const da = $('#draw-ask'), offer = v.phase === 'battle' ? v.drawOffer : -1;
+  $('#b-draw').textContent = offer === myIdx ? '🤝 제안 보냄…' : '🤝 무승부 제안'; $('#b-draw').disabled = offer === myIdx || v.phase !== 'battle';
+  if (offer === 1 - myIdx) {
+    if (da.classList.contains('hidden')) { sfx('turn'); da.innerHTML = ''; da.append(h('b', {}, `🤝 ${(v.players[1 - myIdx] || {}).name || '상대'} 님이 무승부를 제안했어요`),
+      h('div', { class: 'row' }, h('button', { class: 'gold sm', onclick: () => act({ type: 'draw_offer' }) }, '수락'), h('button', { class: 'ghost sm', onclick: () => act({ type: 'draw_decline' }) }, '거절'))); }
+    da.classList.remove('hidden');
+  } else da.classList.add('hidden');
+  if (v.phase === 'battle' && v.turnNo !== lastTurnNo && left === 10) setTimeout(() => toast(`⏳ ${v.turnLimit}턴에 끝나요! 그때 점수가 높은 쪽 승리, 같으면 무승부`), 1800);
   if (v.phase === 'battle' && v.turnNo !== lastTurnNo) {
     if (lastTurnNo !== -1 || v.turnNo > 1) setTimeout(() => { banner(myTurn ? 'YOUR TURN' : 'ENEMY TURN', myTurn ? 'mine' : 'enemy'); sfx(myTurn ? 'cutin' : 'turn'); }, lastTurnNo === -1 ? 1500 : 0);
     lastTurnNo = v.turnNo; clearSel();
@@ -387,6 +431,7 @@ function renderLog(v) {
 }
 $('#b-log').onclick = () => $('#log-panel').classList.toggle('hidden');
 $('#b-pass').onclick = () => { clearSel(); act({ type: 'pass' }); };
+$('#b-draw').onclick = () => { if (view && view.phase === 'battle') act({ type: 'draw_offer' }); };
 $('#b-surr').onclick = () => { if (view && view.phase !== 'over' && confirm('정말 항복할까요?')) act({ type: 'surrender' }); };
 
 function act(a, cb) {
@@ -558,12 +603,14 @@ document.addEventListener('keydown', e => {
 
 function showOver(v) {
   overShown = true;
-  const win = v.winner === myIdx;
-  sfx(win ? 'fanfare' : 'lose');
-  const fl = fxNode('over ' + (win ? 'win' : 'lose'), 3200, h('div', { class: 'ov-rays' }), h('div', { class: 'ov-txt', 'data-t': win ? 'VICTORY' : 'DEFEAT' }, win ? 'VICTORY' : 'DEFEAT'));
+  BGM.stop(); setTimeout(() => { if (cur === 'game' || cur === 'menu') BGM.play('menu'); }, 3500);
+  const draw = v.winner === -1 || v.draw, win = !draw && v.winner === myIdx;
+  sfx(win ? 'fanfare' : draw ? 'revive' : 'lose');
+  const big = draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT';
+  const fl = fxNode('over ' + (draw ? 'draw' : win ? 'win' : 'lose'), 3200, h('div', { class: 'ov-rays' }), h('div', { class: 'ov-txt', 'data-t': big }, big));
   if (win) { const cf = h('div', { class: 'confetti' }); for (let i = 0; i < 90; i++) cf.append(h('i', { style: `left:${Math.random() * 100}%;background:hsl(${Math.random() * 360},90%,60%);animation-delay:${Math.random() * 0.8}s;animation-duration:${2 + Math.random() * 1.5}s` })); fl.append(cf); }
   const op = $('#over-panel'); op.innerHTML = ''; op.classList.add('hidden'); setTimeout(() => op.classList.remove('hidden'), 1800);
-  op.append(h('div', { class: 'ot px', style: `color:${win ? '#ffd77a' : '#ff8a7a'}` }, win ? '🏆 승리!' : '패배…'),
+  op.append(h('div', { class: 'ot px', style: `color:${draw ? '#bfe3ff' : win ? '#ffd77a' : '#ff8a7a'}` }, draw ? '🤝 무승부' : win ? '🏆 승리!' : '패배…'),
     h('div', {}, v.overReason),
     h('div', { class: 'coins' }, `+💰 ${v.rewards ? v.rewards[myIdx] : 0}`),
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => op.classList.add('hidden') }, '필드 보기'), h('button', { class: 'gold', onclick: leaveGame }, '로비로')));
@@ -1128,16 +1175,31 @@ function renderEditor() {
 
   // 2. 일러스트
   const s2 = h('fieldset', {}, h('legend', {}, '② 카드 일러스트'));
-  const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; ed.imageData = await readImage(f, 1000, 'image/webp'); ed.removeImage = false; up(); } });
+  // 올린 원본은 편집 중에 보관 → 몇 번이고 다시 크기·위치 조정 가능
+  const fitInto = async (o, src, fresh) => {
+    const r = await openFit({ src, title: '일러스트 크기·위치 맞추기', state: fresh ? null : o.artFit });
+    if (!r) return false;
+    o.artSrc = src; o.artFit = r.state; o.imageData = r.data; return true;
+  };
+  ed._fitInto = fitInto;
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; file.value = '';
+    const src = await readImage(f, 2400, 'image/webp');
+    if (await fitInto(ed, src, true)) { ed.removeImage = false; up(); toast('일러스트를 칸에 맞춰 넣었어요'); } } });
   s2.append(h('div', { class: 'row wrap' },
     h('button', { class: 'gold', onclick: async () => {
       const base = ed.imageData || (ed.removeImage ? '' : ed.image);
       const r = await openDraw({ base, mode: 'art', title: `${ed.name || '새 카드'} 일러스트 그리기` });
-      if (r) { ed.imageData = r; ed.removeImage = false; up(); toast('그림을 카드에 넣었습니다'); }
+      if (r) { ed.imageData = r; ed.artSrc = null; ed.artFit = null; ed.removeImage = false; up(); toast('그림을 카드에 넣었습니다'); }
     } }, '🎨 직접 그리기'),
     h('button', { onclick: () => file.click() }, '🖼️ 사진/그림 업로드'), file,
+    h('button', { class: 'teal', onclick: async () => {
+      const src = ed.artSrc || ed.imageData || (ed.removeImage ? '' : ed.image);
+      if (!src) return toast('먼저 그림을 올리거나 그려주세요', true);
+      if (await fitInto(ed, src, !ed.artSrc)) { ed.removeImage = false; up(); }
+    } }, '✂️ 크기·위치 맞추기'),
     h('button', { class: 'ghost sm', onclick: () => { ed.imageData = null; ed.removeImage = true; file.value = ''; up(); } }, '그림 제거'),
     fld('그림 없을 때 이모지', h('input', { value: ed.emoji, maxlength: 8, style: 'width:90px', oninput: e => { ed.emoji = e.target.value; up(); } }))));
+  s2.append(h('div', { class: 'small dim' }, '✂️ 크기·위치 맞추기: 그림을 원하는 만큼 확대·축소·이동·회전해서 일러스트 칸에 맞춰요 (드래그·휠·두 손가락). 업로드하면 자동으로 열려요.'));
   s2.append(h('div', { class: 'small dim' }, '직접 그리기: 붓·연필(픽셀)·스프레이·빛 붓·채우기·도형·그라데이션·대칭·되돌리기 지원. 기존 그림 위에 덧그릴 수도 있어요.'));
   form.append(s2);
 
@@ -1218,8 +1280,9 @@ function renderEditor() {
         h('button', { class: 'ghost xs', onclick: () => { ed.pvVar = i; renderPreview(); } }, '👁 미리보기'),
         h('button', { class: 'danger xs', onclick: () => { if (v.serials && !confirm('이미 발행된 특별판이에요. 지우면 그 카드들은 기본 그림으로 보입니다. 지울까요?')) return; ed.variants.splice(i, 1); ed.pvVar = -1; renderEditor(); } }, '✕')),
       h('div', { class: 'row wrap' },
-        h('button', { class: 'gold sm', onclick: async () => { const r = await openDraw({ base: v.imageData || v.image || ed.imageData || ed.image, mode: 'art', title: `★ ${v.name} 일러스트` }); if (r) { v.imageData = r; ed.pvVar = i; up(); } } }, '🎨 그림 그리기'),
-        h('button', { class: 'sm', onclick: () => { const f = h('input', { type: 'file', accept: 'image/*' }); f.onchange = async () => { if (f.files[0]) { v.imageData = await readImage(f.files[0], 1000, 'image/webp'); ed.pvVar = i; up(); } }; f.click(); } }, '🖼️ 업로드'),
+        h('button', { class: 'gold sm', onclick: async () => { const r = await openDraw({ base: v.imageData || v.image || ed.imageData || ed.image, mode: 'art', title: `★ ${v.name} 일러스트` }); if (r) { v.imageData = r; v.artSrc = null; v.artFit = null; ed.pvVar = i; up(); } } }, '🎨 그림 그리기'),
+        h('button', { class: 'sm', onclick: () => { const f = h('input', { type: 'file', accept: 'image/*' }); f.onchange = async () => { if (f.files[0]) { const src = await readImage(f.files[0], 2400, 'image/webp'); if (await ed._fitInto(v, src, true)) { ed.pvVar = i; up(); } } }; f.click(); } }, '🖼️ 업로드'),
+        h('button', { class: 'teal sm', onclick: async () => { const src = v.artSrc || v.imageData || v.image; if (!src) return toast('먼저 그림을 올리거나 그려주세요', true); if (await ed._fitInto(v, src, !v.artSrc)) { ed.pvVar = i; up(); } } }, '✂️ 맞추기'),
         fld('프레임', sel_(Object.entries(FRAME_NAMES), v.frame, x => { v.frame = x; ed.pvVar = i; up(); })),
         fld('이펙트', sel_(Object.entries(FX_NAMES), v.fx, x => { v.fx = x; ed.pvVar = i; up(); })),
         h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: vh.on, onchange: e => { vh.on = e.target.checked; ed.pvVar = i; renderEditor(); } }), '홀로')),

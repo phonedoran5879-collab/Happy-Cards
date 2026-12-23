@@ -641,3 +641,27 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 .menu-col{max-height:100vh;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
 .menu-col::-webkit-scrollbar{display:none}
 @media (max-height:820px){.menu-col .mbtn{padding-top:9px;padding-bottom:9px}.menu-col .logo{font-size:clamp(30px,5vh,52px)}}
+/* 연속 격파 콤보 */
+.combo-txt{position:absolute;top:calc(50% - clamp(110px,17vw,210px));font:900 italic clamp(34px,6.5vw,80px)/1 Pretendard;letter-spacing:.04em;background:linear-gradient(180deg,#fff,#ffe08a 45%,#ff8a2a);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 5px 0 #4a1a00) drop-shadow(0 0 24px #ff8a2a);animation:comboT 1.3s cubic-bezier(.2,1.5,.3,1) forwards}
+.ko.bad .combo-txt{background:linear-gradient(180deg,#fff,#ffb0b0 45%,#ff3a3a);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 5px 0 #3a0000) drop-shadow(0 0 24px #ff2a2a)}
+@keyframes comboT{0%{transform:scale(3) skewX(-15deg);opacity:0}15%{transform:scale(.9) skewX(-10deg);opacity:1}22%{transform:scale(1.08) skewX(-10deg);opacity:1}30%,82%{transform:scale(1) skewX(-10deg);opacity:1}100%{transform:scale(1.15) skewX(-10deg);opacity:0}}
+.fxo.ko.combo{background:radial-gradient(circle,transparent 25%,rgba(255,140,30,.4))}
+.fxo.ko.combo.bad{background:radial-gradient(circle,transparent 25%,rgba(255,20,20,.5))}
+#btn-bgm.off,#b-bgm2.off{opacity:.5}
+/* 일러스트 맞추기 */
+.fit-ov{position:fixed;inset:0;z-index:190;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px)}
+.fit-box{width:min(1180px,97vw);height:min(760px,94vh);display:flex;flex-direction:column;gap:8px;padding:12px 14px}
+.fit-h{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.fit-main{flex:1;display:flex;gap:12px;min-height:0}
+.fit-stage{flex:1;min-width:0;border-radius:10px;overflow:hidden;position:relative;background:#120e16}
+.fit-cv{position:absolute;left:0;top:0;display:block;touch-action:none;cursor:grab}.fit-cv:active{cursor:grabbing}
+.fit-side{width:250px;display:flex;flex-direction:column;gap:7px;overflow:auto}
+.fit-side input[type=range]{width:100%}
+.fit-bgs button.on{background:rgba(255,215,94,.25);border-color:#ffd75e}
+.fit-pad{display:flex;flex-direction:column;align-items:center;gap:2px}.fit-pad div{display:flex;gap:28px}.fit-pad button{width:34px;min-height:0;padding:4px}
+@media (max-width:760px){.fit-main{flex-direction:column}.fit-side{width:auto;max-height:42%}.fit-stage{min-height:52%}}
+/* 무승부 */
+.fxo.over.draw{background:radial-gradient(circle,rgba(120,180,255,.3),rgba(0,0,0,.75))}
+.over.draw .ov-rays{background:repeating-conic-gradient(rgba(160,210,255,.18) 0 5deg,transparent 5deg 15deg)}
+.over.draw .ov-txt{background:linear-gradient(180deg,#ffffff,#cfe8ff 45%,#7ab4ff 70%,#2a5a9a);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 8px 0 #0a1a3a) drop-shadow(0 0 40px rgba(120,180,255,.9))}
+#draw-ask{position:fixed;top:84px;left:50%;transform:translateX(-50%);z-index:110;background:rgba(10,20,40,.92);border:2px solid #7ab4ff;border-radius:12px;padding:10px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 0 30px rgba(120,180,255,.5);animation:fadeUp .3s}

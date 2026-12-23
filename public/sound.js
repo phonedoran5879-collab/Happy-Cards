@@ -7,6 +7,7 @@ function ctx() {
   if (ac.state === 'suspended') ac.resume();
   return ac;
 }
+export function audio() { return ctx(); }
 function tone(f, dur, type = 'sine', vol = 0.2, slide = 0, delay = 0) {
   const a = ctx(), t = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
   o.type = type; o.frequency.setValueAtTime(f, t);
