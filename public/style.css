@@ -668,3 +668,11 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 .rw-total{font-size:22px!important}
 .rw-list{display:flex;flex-direction:column;gap:3px;min-width:240px;background:rgba(0,0,0,.3);border-radius:10px;padding:8px 12px;margin:4px 0}
 .rw-it{display:flex;justify-content:space-between;gap:20px;font-size:14px}.rw-it b{color:#ffd75e}
+/* 뷰어 떨림 방지: 카드가 기울어져도 스크롤바가 생겼다 사라졌다 하지 않게 */
+#viewer{overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable}
+.v-info{overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;scrollbar-width:thin}
+.v-info.panel::before{top:0;left:0}.v-info.panel::after{bottom:0;right:0}
+.v-stage{flex-shrink:0}
+.g-look{position:absolute;right:0;bottom:-2px;z-index:7;width:26px;height:26px;padding:0;border-radius:50%;font-size:14px;min-height:0;background:rgba(20,12,4,.78)!important;box-shadow:0 0 0 1px rgba(255,215,94,.6),0 3px 8px rgba(0,0,0,.5)!important;opacity:.85}
+.g-look:hover{opacity:1;filter:brightness(1.3)}
+.g-look::before,.g-look::after{display:none}

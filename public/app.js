@@ -4,6 +4,19 @@ import * as B from './scene.js';
 import { sfx, muted, setMuted } from './sound.js';
 import * as BGM from './bgm.js';
 import { openFit } from './fitart.js';
+// 특별 일러스트는 '카드ID~특별ID' 로 된 별개의 카드 — 어디서든 조회되게
+const VCACHE = new Map();
+{
+  const rawGet = Map.prototype.get.bind(CS.CARDS);
+  CS.CARDS.get = id => {
+    const c = rawGet(id); if (c || typeof id !== 'string' || !id.includes('~')) return c;
+    let v = VCACHE.get(id);
+    if (!v) { const [b, vid] = id.split('~'), base = rawGet(b); if (!base) return undefined; v = B.applyVariant(base, vid); VCACHE.set(id, v); }
+    return v;
+  };
+  CS.CARDS.has = id => !!CS.CARDS.get(id);
+}
+const keyOf = pr => (pr.v ? `${pr.c}~${pr.v}` : pr.c);
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -43,7 +56,7 @@ async function api(path, { body, method } = {}) {
 }
 async function loadCards() {
   const r = await api('/api/cards');
-  CS.CARDS.clear(); r.cards.forEach(c => CS.CARDS.set(c.id, c));
+  CS.CARDS.clear(); VCACHE.clear(); r.cards.forEach(c => CS.CARDS.set(c.id, c));
 }
 async function refreshMe() { ME = (await api('/api/me')).user; updateTop(); }
 function updateTop() {
@@ -702,23 +715,24 @@ function openViewer(card, inst, print = null) {
   if (print) info.append(h('div', { class: 'vi-serial' }, h('b', {}, serialText(print)), ...serialTags(print).map(([t, k]) => h('span', { class: 'stag-in st-' + k }, t)),
     h('div', { class: 'dim small' }, `획득: ${{ pack: '카드팩', starter: '스타터', gift: '선물', coupon: '쿠폰', market: '거래소', trade: '1:1 거래', tourney: '토너먼트 상품', legacy: '기존 보유' }[print.src] || print.src} · ${new Date(print.at).toLocaleDateString()}`)));
   // 보유한 시리얼 목록
-  const mine = ME ? (ME.prints || []).filter(p => p.c === baseId).sort((a, b) => (b.v ? 1 : 0) - (a.v ? 1 : 0) || a.n - b.n) : [];
+  const mine = ME ? (ME.prints || []).filter(p => keyOf(p) === card.id).sort((a, b) => a.n - b.n) : [];
   if (mine.length && !inst) {
-    const vName = v => v ? ((base.variants || []).find(x => x.id === v) || {}).name || '특별' : '기본 일러스트';
-    const showV = (ME.show || {})[baseId] || '';
     const list = h('div', { class: 'pr-list' });
+    const SRC = { pack: '카드팩', starter: '스타터', gift: '선물', coupon: '쿠폰', market: '거래소', trade: '거래', tourney: '토너먼트', legacy: '기존' };
     for (const p of mine) {
-      const pr = { ...p, max: p.v ? ((base.variants || []).find(x => x.id === p.v) || {}).max : (base.limited ? base.maxCopies : 0) };
+      const pr = prMax(p);
       list.append(h('div', { class: 'pr-row' + (print && print.p === p.p ? ' on' : '') + (p.v ? ' var' : '') },
-        h('b', { class: 'pr-n', onclick: () => openViewer(B.applyVariant(base, p.v), null, pr) }, serialText(pr)),
-        h('span', { class: 'pr-v' }, vName(p.v)), ...serialTags(pr).map(([t, k]) => h('span', { class: 'stag-in st-' + k }, t)),
+        h('b', { class: 'pr-n', onclick: () => openViewer(card, null, pr) }, serialText(pr)),
+        ...serialTags(pr).map(([t, k]) => h('span', { class: 'stag-in st-' + k }, t)),
+        h('span', { class: 'pr-v' }, SRC[p.src] || ''),
         h('span', { class: 'grow' }),
-        h('button', { class: 'ghost xs', title: '대전에서 이 일러스트로 보이기', disabled: showV === p.v, onclick: async () => { try { ME = (await api('/api/show', { body: { cardId: baseId, v: p.v } })).user; toast('대전 일러스트로 설정했어요'); openViewer(card, null, print); if (cur === 'coll') renderColl(); } catch (e) { toast(e.message, true); } } }, showV === p.v ? '⚔ 사용 중' : '⚔ 사용'),
         h('button', { class: 'ghost xs', onclick: () => sellPrint(pr, base) }, '🏷 판매')));
     }
     info.append(h('div', { class: 'small', style: 'margin-top:6px' }, `보유 ${mine.length}장 — 번호를 눌러 그 카드 보기`), list);
   }
 }
+// 시리얼 표시용: 발행 한도(한정판·특별판) 붙이기
+function prMax(p) { const base = CS.CARDS.get(p.c); if (!base) return p; const v = p.v ? (base.variants || []).find(x => x.id === p.v) : null; return { ...p, max: v ? v.max : (base.limited ? base.maxCopies : 0) }; }
 function sellPrint(pr, card) {
   const inp = h('input', { type: 'number', min: 1, value: { N: 30, R: 80, SR: 250, UR: 800, LR: 3000 }[card.rarity] || 100 });
   modal('🏷 거래소에 판매', h('div', {}, h('div', {}, `${card.name} · ${serialText(pr)}`), h('div', { class: 'dim small' }, `판매되면 수수료 ${Math.round(CS.META.rules.MARKET_FEE * 100)}%를 뺀 코인을 받아요. 판매 중엔 덱에서 빠집니다.`), fld('가격 (코인)', inp)),
@@ -830,25 +844,24 @@ const RANKS = { LR: 0, UR: 1, SR: 2, R: 3, N: 4 };
 function usedCount(id) { return deckEdit.monsters.filter(x => x === id).length + deckEdit.magics.filter(x => x === id).length; }
 function renderColl() {
   const G = $('#cl-grid'); G.innerHTML = '';
-  const varOf = id => (ME.prints || []).filter(p => p.c === id && p.v).length;
-  const owned = Object.entries(ME.collection).map(([id, n]) => ({ c: CS.CARDS.get(id), n })).filter(x => x.c && (collFilter === 'all' || (collFilter === 'special' ? varOf(x.c.id) : x.c.type === collFilter)))
+  const owned = Object.entries(ME.collection).map(([id, n]) => ({ c: CS.CARDS.get(id), n })).filter(x => x.c && (collFilter === 'all' || (collFilter === 'special' ? !!x.c.variantName : x.c.type === collFilter)))
     .sort((a, b) => (a.c.type === b.c.type ? 0 : a.c.type === 'monster' ? -1 : 1) || RANKS[a.c.rarity] - RANKS[b.c.rarity] || a.c.name.localeCompare(b.c.name));
   if (!owned.length) G.append(h('div', { class: 'dim' }, '카드가 없습니다. 카드팩을 뽑아보세요!'));
   for (const { c, n } of owned) {
     const used = usedCount(c.id);
-    const sv = (ME.show || {})[c.id] || '', vc = varOf(c.id);
-    const best = (ME.prints || []).filter(p => p.c === c.id && p.v === sv).sort((a, b) => a.n - b.n)[0];
-    const vv = sv ? (c.variants || []).find(x => x.id === sv) : null;
-    const bpr = best ? { ...best, max: vv ? vv.max : (c.limited ? c.maxCopies : 0) } : null;
-    const w = h('div', { class: 'gcard' + (used >= n ? ' full' : '') }, h('div', { class: 'cnt' }, `x${n}`), vc ? h('div', { class: 'varcnt' }, `✦${vc}`) : '', used ? h('div', { class: 'indeck' }, `덱 ${used}`) : '', cardEl(B.applyVariant(c, sv), { print: bpr }), h('div', { class: 'gname' }, c.name));
+    const best = (ME.prints || []).filter(p => keyOf(p) === c.id).sort((a, b) => a.n - b.n)[0];
+    const bpr = best ? prMax(best) : null;
+    const look = e => { e.stopPropagation(); openViewer(c, null, bpr); };
+    const w = h('div', { class: 'gcard' + (used >= n ? ' full' : '') }, h('div', { class: 'cnt' }, `x${n}`), c.variantName ? h('div', { class: 'varcnt' }, '★ 특별') : '', used ? h('div', { class: 'indeck' }, `덱 ${used}`) : '',
+      cardEl(c, { print: bpr }), h('div', { class: 'gname' }, c.name), h('button', { class: 'g-look', title: '자세히 보기 · 시리얼 목록', onclick: look, onpointerdown: e => e.stopPropagation() }, '🔍'));
     w.onclick = () => {
       if (usedCount(c.id) >= n) return toast('보유한 장수를 모두 넣었습니다', true);
       const arr = c.type === 'monster' ? deckEdit.monsters : deckEdit.magics;
       if (arr.length >= CS.META.rules.DECK_MAX) return toast(`최대 ${CS.META.rules.DECK_MAX}장`, true);
       arr.push(c.id); sfx('click'); renderColl();
     };
-    w.addEventListener('contextmenu', e => { e.preventDefault(); openViewer(B.applyVariant(c, sv), null, bpr); });
-    let lp; w.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') lp = setTimeout(() => openViewer(B.applyVariant(c, sv), null, bpr), 520); });
+    w.addEventListener('contextmenu', e => { e.preventDefault(); openViewer(c, null, bpr); });
+    let lp; w.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') lp = setTimeout(() => openViewer(c, null, bpr), 520); });
     w.addEventListener('pointerup', () => clearTimeout(lp));
     G.append(w);
   }

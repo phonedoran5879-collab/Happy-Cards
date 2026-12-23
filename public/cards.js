@@ -143,6 +143,28 @@ function heartPath(g, x, y, s) {
   g.bezierCurveTo(x + s * 0.2, y + s * 0.82, x + s * 0.62, y + s * 0.68, x + s * 0.62, y + s * 0.38);
   g.bezierCurveTo(x + s * 0.62, y - s * 0.05, x, y - s * 0.05, x, y + s * 0.35); g.closePath();
 }
+// 공격력 문장: 대각선으로 놓인 검 + 앞쪽 둥근 배지 (숫자는 배지 안)
+function drawSwordBadge(g, cx, cy) {
+  g.save(); g.translate(cx, cy); g.rotate(-Math.PI / 4);
+  // 칼날 (위로 뻗은 검끝)
+  const bl = g.createLinearGradient(-4, 0, 4, 0); bl.addColorStop(0, '#9aa4b2'); bl.addColorStop(0.45, '#ffffff'); bl.addColorStop(0.55, '#cfd6e0'); bl.addColorStop(1, '#6a7384');
+  g.beginPath(); g.moveTo(-4, -4); g.lineTo(-4, -22); g.lineTo(0, -29); g.lineTo(4, -22); g.lineTo(4, -4); g.closePath();
+  g.fillStyle = bl; g.fill(); g.lineWidth = 1; g.strokeStyle = 'rgba(30,30,40,.8)'; g.stroke();
+  g.beginPath(); g.moveTo(0, -6); g.lineTo(0, -26); g.strokeStyle = 'rgba(90,100,115,.7)'; g.lineWidth = 0.8; g.stroke(); // 혈조
+  // 코등이 (금색 가로대)
+  const gd = g.createLinearGradient(0, 13, 0, 18); gd.addColorStop(0, '#fff0b0'); gd.addColorStop(0.5, '#d9a12a'); gd.addColorStop(1, '#7a4a05');
+  rr(g, -12, 12, 24, 5, 2.5); g.fillStyle = gd; g.fill(); g.strokeStyle = 'rgba(40,20,0,.85)'; g.lineWidth = 0.9; g.stroke();
+  // 손잡이 + 폼멜
+  rr(g, -2.6, 17, 5.2, 9, 1.5); g.fillStyle = '#5a2a12'; g.fill(); g.strokeStyle = 'rgba(20,8,0,.9)'; g.stroke();
+  for (const y of [19.5, 22, 24.5]) { g.beginPath(); g.moveTo(-2.6, y); g.lineTo(2.6, y - 1.2); g.strokeStyle = 'rgba(255,200,140,.35)'; g.lineWidth = 0.7; g.stroke(); }
+  g.beginPath(); g.arc(0, 28.5, 3.2, 0, Math.PI * 2); g.fillStyle = gd; g.fill(); g.strokeStyle = 'rgba(40,20,0,.85)'; g.lineWidth = 0.9; g.stroke();
+  g.restore();
+  // 앞쪽 배지
+  g.save(); g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 4;
+  const ag = g.createRadialGradient(cx - 4, cy - 5, 2, cx, cy, 15); ag.addColorStop(0, '#ffb070'); ag.addColorStop(0.55, '#d2461a'); ag.addColorStop(1, '#6a1505');
+  g.beginPath(); g.arc(cx, cy, 13.5, 0, Math.PI * 2); g.fillStyle = ag; g.fill(); g.restore();
+  g.beginPath(); g.arc(cx, cy, 13.5, 0, Math.PI * 2); g.lineWidth = 1.8; g.strokeStyle = 'rgba(255,235,210,.9)'; g.stroke();
+}
 function shieldPath(g, x, y, s) {
   g.beginPath(); g.moveTo(x - s * 0.55, y); g.lineTo(x + s * 0.55, y); g.lineTo(x + s * 0.55, y + s * 0.5);
   g.quadraticCurveTo(x + s * 0.5, y + s * 0.95, x, y + s * 1.1); g.quadraticCurveTo(x - s * 0.5, y + s * 0.95, x - s * 0.55, y + s * 0.5); g.closePath();
@@ -423,14 +445,12 @@ async function drawCard(card, inst) {
     g.font = '900 15px Pretendard, sans-serif'; g.fillStyle = hurt ? '#ffd0c8' : '#fff';
     g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 3; g.fillText(String(hp), 34, CH - 25); g.shadowBlur = 0;
     if (hurt) { g.font = '800 7.5px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,220,210,.85)'; g.fillText(`/${max}`, 34, CH - 14); }
-    // ATK 문장
-    shieldPath(g, CW - 34, CH - 42, 30);
-    const ag = g.createLinearGradient(CW - 50, CH - 42, CW - 18, CH - 10); ag.addColorStop(0, '#ffd88a'); ag.addColorStop(0.5, '#d27a12'); ag.addColorStop(1, '#6a3505');
-    g.fillStyle = ag; g.fill(); g.lineWidth = 1.8; g.strokeStyle = 'rgba(255,240,210,.9)'; g.stroke();
+    // ATK 검 문장
+    drawSwordBadge(g, CW - 37, CH - 28);
     g.font = '900 15px Pretendard, sans-serif'; g.fillStyle = buffed ? '#c8ffb8' : nerfed ? '#ffc0b8' : '#fff';
-    g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 3; g.fillText(String(atk), CW - 34, CH - 24); g.shadowBlur = 0;
+    g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 3; g.fillText(String(atk), CW - 37, CH - 27); g.shadowBlur = 0;
     g.font = '800 6.5px Pretendard, sans-serif'; g.fillStyle = 'rgba(255,240,220,.8)';
-    g.fillText('HP', 34, CH - 46); g.fillText('ATK', CW - 34, CH - 46);
+    g.fillText('HP', 34, CH - 46);
     if (inst && inst.shield > 0) {
       rr(g, CW / 2 - 30, CH - 36, 60, 20, 10); g.fillStyle = '#1f5f9a'; g.fill(); g.strokeStyle = '#9fd3ff'; g.lineWidth = 1.2; g.stroke();
       g.font = '800 11px Pretendard, sans-serif'; g.fillStyle = '#fff'; g.fillText(`🛡 ${inst.shield}`, CW / 2, CH - 25.5);

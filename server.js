@@ -280,6 +280,9 @@ function sanitizeCard(c, old, holoData) {
 const canIssue = c => !c.limited || !c.maxCopies || (c.issued || 0) < c.maxCopies;
 /* ---------- 실물처럼: 카드 한 장 한 장에 시리얼 번호 ---------- */
 // print = { p: 고유ID, c: 카드ID, v: 바리에이션ID('' = 기본), n: 시리얼 번호, at, src }
+// 특별 일러스트는 별개의 카드: 컬렉션·덱 키는 '카드ID~특별ID'
+const keyOf = pr => (pr.v ? `${pr.c}~${pr.v}` : pr.c);
+const cardOf = id => db.cards[id] || (typeof id === 'string' && id.includes('~') ? db.cards[id.split('~')[0]] : undefined);
 function rollVariant(c) {
   const avail = (c.variants || []).filter(v => v.weight > 0 && (!v.max || (v.serials || 0) < v.max));
   let x = Math.random() * 100;
@@ -297,14 +300,13 @@ function mintPrint(u, cardId, src = 'gift', variant = null) {
 }
 function addPrint(u, pr) {
   u.prints = u.prints || []; u.prints.push(pr);
-  u.collection[pr.c] = (u.collection[pr.c] || 0) + 1;
+  const k = keyOf(pr); u.collection[k] = (u.collection[k] || 0) + 1;
 }
 function takePrint(u, pid) {
   const i = (u.prints || []).findIndex(x => x.p === pid); if (i < 0) return null;
-  const pr = u.prints.splice(i, 1)[0];
-  u.collection[pr.c] = Math.max(0, (u.collection[pr.c] || 0) - 1);
-  if (!u.collection[pr.c]) { delete u.collection[pr.c]; if (u.show) delete u.show[pr.c]; }
-  else if (u.show && u.show[pr.c] === pr.v && !u.prints.some(x => x.c === pr.c && x.v === pr.v)) delete u.show[pr.c];
+  const pr = u.prints.splice(i, 1)[0], k = keyOf(pr);
+  u.collection[k] = Math.max(0, (u.collection[k] || 0) - 1);
+  if (!u.collection[k]) delete u.collection[k];
   trimDeck(u);
   return pr;
 }
@@ -317,11 +319,18 @@ function trimDeck(u) {
 // 예전 계정: 수량만 있던 카드에 시리얼을 붙여 줌
 function ensurePrints(u) {
   u.prints = u.prints || [];
-  const have = {}; for (const pr of u.prints) have[pr.c] = (have[pr.c] || 0) + 1;
+  const have = {}; for (const pr of u.prints) { const k = keyOf(pr); have[k] = (have[k] || 0) + 1; }
   for (const [id, n] of Object.entries(u.collection)) {
+    if (id.includes('~')) continue;
     const c = db.cards[id]; if (!c) continue;
-    for (let k = have[id] || 0; k < n; k++) { c.serials = (c.serials || 0) + 1; u.prints.push({ p: rid(9), c: id, v: '', n: c.serials, at: u.createdAt || Date.now(), src: 'legacy' }); }
+    // 예전엔 특별판도 기본 카드 수량에 합쳐 있었음
+    const varN = u.prints.filter(p => p.c === id && p.v).length;
+    for (let k = (have[id] || 0) + varN; k < n; k++) { c.serials = (c.serials || 0) + 1; u.prints.push({ p: rid(9), c: id, v: '', n: c.serials, at: u.createdAt || Date.now(), src: 'legacy' }); }
   }
+  // 컬렉션 수량은 항상 실제 카드(프린트)에서 다시 셈 → 특별판은 별도 칸
+  u.collection = {};
+  for (const pr of u.prints) if (db.cards[pr.c]) { const k = keyOf(pr); u.collection[k] = (u.collection[k] || 0) + 1; }
+  if (u.deck) trimDeck(u);
   u.st = u.st || {}; u.show = u.show || {}; u.titles = u.titles || []; u.claimed = u.claimed || []; u.packDone = u.packDone || [];
   u.pity = u.pity || {}; u.tickets = u.tickets || 0; u.daily = u.daily || { last: '', streak: 0 };
 }
@@ -335,8 +344,8 @@ function statsOf(u) {
   const st = u.st || {}, prints = u.prints || [];
   return {
     pulls: st.pulls || 0, wins: u.wins || 0, games: (u.wins || 0) + (u.losses || 0) + (u.draws || 0),
-    unique: Object.keys(u.collection).filter(id => db.cards[id]).length,
-    lr: Object.keys(u.collection).filter(id => db.cards[id] && db.cards[id].rarity === 'LR').length,
+    unique: Object.keys(u.collection).filter(id => cardOf(id)).length,
+    lr: new Set(Object.keys(u.collection).filter(id => cardOf(id) && cardOf(id).rarity === 'LR').map(id => id.split('~')[0])).size,
     variants: prints.filter(p => p.v).length, serial1: prints.filter(p => p.n === 1).length,
     lucky: prints.filter(p => [7, 77, 777, 7777].includes(p.n)).length,
     trades: st.trades || 0, sales: st.sales || 0, tourWins: st.tourWins || 0, streakMax: st.streakMax || 0, packsDone: (u.packDone || []).length,
@@ -451,7 +460,7 @@ const pubUser = u => ({ id: u.id, name: u.name, coins: u.coins, collection: u.co
   prints: u.prints || [], show: u.show || {}, tickets: u.tickets || 0, title: u.title || '', titles: u.titles || [], claimed: u.claimed || [], packDone: u.packDone || [],
   pity: u.pity || {}, stats: statsOf(u), daily: { ...(u.daily || {}), canClaim: (u.daily || {}).last !== kstDay() } });
 function cleanDeck(u) {
-  const ok = (id, type) => db.cards[id] && db.cards[id].type === type;
+  const ok = (id, type) => cardOf(id) && cardOf(id).type === type;
   u.deck.monsters = (u.deck.monsters || []).filter(id => ok(id, 'monster'));
   u.deck.magics = (u.deck.magics || []).filter(id => ok(id, 'magic') || ok(id, 'trap'));
 }
@@ -464,7 +473,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v7.3 (2026-12-23 판배치·보상·음악수정)';
+const APP_VERSION = 'v7.4 (2026-12-24 특별일러스트 분리·뷰어 떨림 수정)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -556,9 +565,9 @@ app.post('/api/deck', auth, (req, res) => {
   const mons = Array.isArray(req.body.monsters) ? req.body.monsters.map(String) : [];
   const mags = Array.isArray(req.body.magics) ? req.body.magics.map(String) : [];
   const cnt = {};
-  for (const id of mons) { if (!db.cards[id] || db.cards[id].type !== 'monster') return bad(res, '잘못된 몬스터 카드'); cnt[id] = (cnt[id] || 0) + 1; }
-  for (const id of mags) { if (!db.cards[id] || db.cards[id].type === 'monster') return bad(res, '잘못된 마법·함정 카드'); cnt[id] = (cnt[id] || 0) + 1; }
-  for (const [id, n] of Object.entries(cnt)) if ((u.collection[id] || 0) < n) return bad(res, `${db.cards[id].name} 카드가 부족합니다`);
+  for (const id of mons) { if (!cardOf(id) || cardOf(id).type !== 'monster') return bad(res, '잘못된 몬스터 카드'); cnt[id] = (cnt[id] || 0) + 1; }
+  for (const id of mags) { if (!cardOf(id) || cardOf(id).type === 'monster') return bad(res, '잘못된 마법·함정 카드'); cnt[id] = (cnt[id] || 0) + 1; }
+  for (const [id, n] of Object.entries(cnt)) if ((u.collection[id] || 0) < n) return bad(res, `${cardOf(id).name} 카드가 부족합니다`);
   if (mons.length > RULES.DECK_MAX || mags.length > RULES.DECK_MAX) return bad(res, `각 덱은 최대 ${RULES.DECK_MAX}장입니다`);
   u.deck = { monsters: mons, magics: mags }; save();
   res.json({ user: pubUser(u), ready: deckReady(u) });
@@ -650,7 +659,7 @@ app.post('/api/packs/:id/complete', auth, (req, res) => {
   u.packDone = u.packDone || [];
   if (u.packDone.includes(p.id)) return bad(res, '이미 받은 보상입니다');
   const need = p.pool.filter(id => db.cards[id]);
-  if (!need.length || need.some(id => !u.collection[id])) return bad(res, '아직 모든 카드를 모으지 못했어요');
+  if (!need.length || need.some(id => !u.prints.some(x => x.c === id))) return bad(res, '아직 모든 카드를 모으지 못했어요');
   u.packDone.push(p.id); const coins = Math.max(500, p.price * 5); u.coins += coins; u.tickets = (u.tickets || 0) + 1;
   save(true); res.json({ coins, user: pubUser(u) });
 });
@@ -885,9 +894,10 @@ app.delete('/api/admin/card/:id', admin, (req, res) => {
   db.market = (db.market || []).filter(l => l.pr.c !== id);
   for (const u of Object.values(db.users)) {
     u.prints = (u.prints || []).filter(p => p.c !== id);
-    delete u.collection[id];
-    u.deck.monsters = u.deck.monsters.filter(x => x !== id);
-    u.deck.magics = u.deck.magics.filter(x => x !== id);
+    const gone = x => x === id || x.startsWith(id + '~');
+    for (const k of Object.keys(u.collection)) if (gone(k)) delete u.collection[k];
+    u.deck.monsters = u.deck.monsters.filter(x => !gone(x));
+    u.deck.magics = u.deck.magics.filter(x => !gone(x));
   }
   save(true); res.json({ ok: true });
 });
@@ -956,7 +966,7 @@ const rooms = new Map(), userRoom = new Map();
 
 const E = m => { throw new Error(m); };
 const tv = (inst, k) => { const t = inst && inst.traits && inst.traits.find(x => x.kind === k); return t ? (t.value || 1) : 0; };
-const nm = inst => (db.cards[inst.cardId] ? db.cards[inst.cardId].name : '???');
+const nm = inst => (cardOf(inst.cardId) ? cardOf(inst.cardId).name : '???');
 const pn = (g, p) => (g.players[p] ? g.players[p].name : '?');
 function log(g, m) { g.log.push({ t: Date.now(), m }); if (g.log.length > 150) g.log.shift(); }
 function fx(g, f) { g.fx.push(f); }
@@ -987,7 +997,7 @@ function newGame(code) {
     sides: [], turn: 0, turnNo: 0, magicUsed: 0, magicBonus: 0, pending: [], log: [], fx: [], winner: -1, overReason: '', rewards: null };
 }
 function mkInst(cardId) {
-  const c = db.cards[cardId]; if (!c) return null;
+  const c = cardOf(cardId); if (!c) return null;
   if (c.type === 'monster') {
     const m = { iid: rid(10), cardId, hp: c.hp, maxHp: c.hp, atk: c.atk, shield: 0, revived: false, endured: false,
       traits: c.traits.map(t => ({ ...t })), ability: c.ability ? { ...c.ability } : null,
@@ -1181,7 +1191,7 @@ function fireTraps(g, side, trigger, ctx = {}) {
     const tc = s.field.g[i];
     if (!tc || !tc.trap || tc.trigger.kind !== trigger) continue;
     s.field.g[i] = null;
-    const card = db.cards[tc.cardId];
+    const card = cardOf(tc.cardId);
     fx(g, { t: 'trap', iid: tc.iid, side, cardId: tc.cardId, name: card ? card.name : '함정', trigger });
     log(g, `⚠ ${pn(g, side)}의 함정 발동! [${nm(tc)}]`);
     g.trapDepth++;
@@ -1346,9 +1356,9 @@ function destroyMagic(g, side, n) {
 function returnFromGrave(g, p, n, onlyType) {
   const me = g.sides[p]; let got = 0;
   for (let k = 0; k < Math.max(1, n); k++) {
-    const idx = me.grave.map((id, i) => (db.cards[id] && (!onlyType || db.cards[id].type === onlyType) ? i : -1)).filter(i => i >= 0);
+    const idx = me.grave.map((id, i) => (cardOf(id) && (!onlyType || cardOf(id).type === onlyType) ? i : -1)).filter(i => i >= 0);
     if (!idx.length) break;
-    const id = me.grave.splice(pick(idx), 1)[0], c = db.cards[id];
+    const id = me.grave.splice(pick(idx), 1)[0], c = cardOf(id);
     (c.type === 'monster' ? me.reserveM : me.reserveG).push(id); got++;
     fx(g, { t: 'return', side: p, name: c.name }); log(g, `묘지 반환구에서 [${c.name}] 회수!`);
   }
@@ -1386,14 +1396,14 @@ function useMagic(g, p, mc, ti) {
     case 'cleanse': for (const i of alive(me)) { cleanse(me.field.m[i]); fx(g, { t: 'status', iid: me.field.m[i].iid, s: 'cleanse' }); heal(g, me.field.m[i], v); } break;
     case 'revive_random': returnFromGrave(g, p, v); break;
     case 'revive_field': {
-      const idx = me.grave.map((id, i) => (db.cards[id] && db.cards[id].type === 'monster' ? i : -1)).filter(i => i >= 0);
+      const idx = me.grave.map((id, i) => (cardOf(id) && cardOf(id).type === 'monster' ? i : -1)).filter(i => i >= 0);
       if (!idx.length) { log(g, '묘지에 몬스터가 없다…'); break; }
       const id = me.grave.splice(pick(idx), 1)[0];
       const slot = me.field.m.findIndex(x => !x);
-      if (slot < 0) { me.reserveM.push(id); fx(g, { t: 'return', side: p, name: db.cards[id].name }); log(g, `[${db.cards[id].name}] 예비로 부활`); break; }
+      if (slot < 0) { me.reserveM.push(id); fx(g, { t: 'return', side: p, name: cardOf(id).name }); log(g, `[${cardOf(id).name}] 예비로 부활`); break; }
       const inst = mkInst(id); inst.hp = Math.max(1, Math.min(inst.maxHp, v || inst.maxHp));
       me.field.m[slot] = inst; g.pending = g.pending.filter(x => !(x.side === p && x.slot === slot));
-      fx(g, { t: 'return', side: p, name: db.cards[id].name }); log(g, `[${db.cards[id].name}] 필드에 부활!`);
+      fx(g, { t: 'return', side: p, name: cardOf(id).name }); log(g, `[${cardOf(id).name}] 필드에 부활!`);
       break;
     }
     case 'draw':
@@ -1559,7 +1569,7 @@ function act(g, p, a) {
 }
 
 function view(g, me) {
-  const vr = (side, id) => { const pl = g.players[side], u = pl && db.users[pl.uid]; return (u && u.show && u.show[id]) || ''; };
+  const vr = () => '';
   const mon = (m, side) => (m ? { iid: m.iid, cardId: m.cardId, variant: vr(side, m.cardId), hp: m.hp, maxHp: m.maxHp, atk: m.atk, effAtk: effAtk(g, side, m), shield: m.shield,
     revived: m.revived, endured: m.endured, traits: m.traits, ability: m.ability, st: m.st } : null);
   const mag = (m, side) => (!m ? null : m.trap
