@@ -50,6 +50,14 @@ Render 무료 플랜은 서버가 재시작·재배포될 때마다 디스크가
 
 (유료 대안: Render 유료 인스턴스에 Disk를 붙이고 `DATA_DIR`을 디스크 경로로 지정해도 됩니다.)
 
+## 구글 로그인 켜기
+1. console.cloud.google.com → (프로젝트 만들기) → Google 인증 플랫폼(Google Auth Platform)
+2. 브랜딩: 앱 이름 "HAPPY CARD", 지원 이메일 입력 / 대상(Audience): 외부(External) → 앱 게시(프로덕션)
+3. 클라이언트 → 클라이언트 만들기 → 유형 "웹 애플리케이션"
+4. 승인된 JavaScript 원본: `https://happy-cards.onrender.com` (내 Render 주소, 끝에 / 없이)
+5. 만들어진 "클라이언트 ID"(…apps.googleusercontent.com)를 복사 → Render Environment에 `GOOGLE_CLIENT_ID` 로 저장
+결제 수단 등록은 필요 없습니다. 처음 구글로 들어온 사람은 게임 닉네임을 정하고, 기존 계정은 상단 "구글 연결"로 연결하면 카드가 유지됩니다.
+
 ## 게임 흐름
 1. 가위바위보 → 이긴 사람이 선공, 카드도 먼저 배치
 2. 몬스터 소환 오브 5번, 마법 소환 오브 5번 → 내 덱에서 5장씩 뽑기

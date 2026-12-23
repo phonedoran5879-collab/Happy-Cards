@@ -183,7 +183,7 @@ function sanitizeCard(c, old, holoData) {
     id: old ? old.id : 'c_' + rid(8),
     v: Date.now(),
     type,
-    name: str(c.name, 20) || '이름 없는 카드',
+    name: str(c.name, 1000) || '이름 없는 카드',
     rarity: META.rarities.includes(c.rarity) ? c.rarity : 'N',
     emoji: str(c.emoji, 8) || '❔',
     bg: color(c.bg) || '#3a4a6a',
@@ -289,7 +289,7 @@ function issueToken(u) {
   tokenIndex.set(t, u.id);
   return t;
 }
-const pubUser = u => ({ id: u.id, name: u.name, coins: u.coins, collection: u.collection, deck: u.deck, wins: u.wins, losses: u.losses });
+const pubUser = u => ({ id: u.id, name: u.name, coins: u.coins, collection: u.collection, deck: u.deck, wins: u.wins, losses: u.losses, google: !!u.googleSub, hasPassword: !!u.hash });
 function cleanDeck(u) {
   const ok = (id, type) => db.cards[id] && db.cards[id].type === type;
   u.deck.monsters = (u.deck.monsters || []).filter(id => ok(id, 'monster'));
@@ -315,6 +315,58 @@ app.get('/api/meta', (req, res) => res.json(META));
 app.get('/api/cards', (req, res) => res.json({ cards: Object.values(db.cards).map(publicCard) }));
 app.get('/api/packs', (req, res) => res.json({ packs: Object.values(db.packs).sort((a, b) => a.createdAt - b.createdAt) }));
 
+function newUser(name, extra = {}) {
+  const u = { id: 'u_' + rid(10), name, salt: null, hash: null, tokens: [], coins: RULES.START_COINS,
+    collection: {}, deck: { monsters: [], magics: [] }, wins: 0, losses: 0, redeemed: [], createdAt: Date.now(), ...extra };
+  for (const id of db.starter) if (db.cards[id]) {
+    u.collection[id] = (u.collection[id] || 0) + 1;
+    (db.cards[id].type === 'monster' ? u.deck.monsters : u.deck.magics).push(id);
+  }
+  db.users[u.id] = u;
+  return u;
+}
+const nameTaken = name => Object.values(db.users).some(u => u.name.toLowerCase() === name.toLowerCase());
+
+/* ---------- 구글 로그인 ---------- */
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+let gClient = null;
+async function verifyGoogle(credential) {
+  if (process.env.HC_TEST_GOOGLE) { // 테스트 전용 (실서버에서는 쓰지 않음)
+    const p = JSON.parse(Buffer.from(String(credential), 'base64').toString()); return { sub: p.sub, email: p.email, name: p.name };
+  }
+  if (!GOOGLE_CLIENT_ID) throw new Error('서버에 GOOGLE_CLIENT_ID가 설정되지 않았습니다');
+  if (!gClient) { const { OAuth2Client } = require('google-auth-library'); gClient = new OAuth2Client(GOOGLE_CLIENT_ID); }
+  const ticket = await gClient.verifyIdToken({ idToken: String(credential), audience: GOOGLE_CLIENT_ID });
+  const p = ticket.getPayload();
+  if (!p || !p.sub) throw new Error('구글 인증 정보가 올바르지 않습니다');
+  return { sub: p.sub, email: p.email, name: p.given_name || p.name || '' };
+}
+app.get('/api/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID || (process.env.HC_TEST_GOOGLE ? 'test' : '') }));
+app.post('/api/google', async (req, res) => {
+  let g;
+  try { g = await verifyGoogle(req.body.credential); } catch (e) { return bad(res, '구글 로그인 실패: ' + e.message, 401); }
+  let u = Object.values(db.users).find(x => x.googleSub === g.sub);
+  if (!u) {
+    // 처음 구글로 들어온 사람: 게임에서 쓸 닉네임을 직접 정하게 함 (실명이 공개되지 않도록)
+    const name = str(req.body.name, 12);
+    if (!name) return res.status(409).json({ needName: true });
+    if (name.length < 2) return bad(res, '닉네임은 2~12자로 해주세요');
+    if (nameTaken(name)) return bad(res, '이미 있는 닉네임입니다');
+    u = newUser(name, { googleSub: g.sub });
+  }
+  const token = issueToken(u); save(true);
+  res.json({ token, user: pubUser(u) });
+});
+// 기존 비밀번호 계정에 구글 연결 (카드·코인 그대로 유지)
+app.post('/api/google/link', auth, async (req, res) => {
+  let g;
+  try { g = await verifyGoogle(req.body.credential); } catch (e) { return bad(res, '구글 인증 실패: ' + e.message, 401); }
+  const other = Object.values(db.users).find(x => x.googleSub === g.sub);
+  if (other && other.id !== req.user.id) return bad(res, `이 구글 계정은 이미 다른 계정(${other.name})에 연결되어 있습니다`);
+  req.user.googleSub = g.sub; save(true);
+  res.json({ user: pubUser(req.user) });
+});
+
 app.post('/api/register', (req, res) => {
   const name = str(req.body.name, 12), pw = String(req.body.password || '');
   if (name.length < 2) return bad(res, '닉네임은 2~12자로 해주세요');
@@ -334,6 +386,7 @@ app.post('/api/register', (req, res) => {
 app.post('/api/login', (req, res) => {
   const name = str(req.body.name, 12), pw = String(req.body.password || '');
   const u = Object.values(db.users).find(x => x.name.toLowerCase() === name.toLowerCase());
+  if (u && !u.hash) return bad(res, '구글로 가입한 계정입니다. "Google로 로그인"을 눌러주세요');
   if (!u || hashPw(pw, u.salt) !== u.hash) return bad(res, '닉네임 또는 비밀번호가 틀렸습니다');
   const token = issueToken(u); save(true);
   res.json({ token, user: pubUser(u) });
