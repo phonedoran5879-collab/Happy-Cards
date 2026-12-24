@@ -674,21 +674,27 @@ function openViewer(card, inst, print = null) {
   const spin = V.querySelector('.v-spin'); spin.innerHTML = '';
   const el = cardEl(card, { inst, back: true, tilt: false, print }); spin.append(el);
   let ry = 0, rx = 0, drag = null, hov = { x: 0, y: 0 };
+  el.classList.add('vt');                         // 뷰어에선 홀로가 오직 기울기를 따라감
   const apply = (anim) => {
-    el.style.transition = anim ? 'transform .7s cubic-bezier(.2,.9,.3,1.15)' : 'none';
-    const RY = ry + hov.x * 18, RX = rx + hov.y * -14;
+    const tr = anim ? 'transform .7s cubic-bezier(.2,.9,.3,1.15)' : 'none';
+    el.style.transition = tr;
+    const RY = ry + hov.x * 22, RX = rx + hov.y * 18;
     el.style.transform = `rotateX(${RX}deg) rotateY(${RY}deg)`;
-    const s = Math.sin(RY * Math.PI / 180);
-    el.style.setProperty('--px', (50 + s * 50).toFixed(1) + '%');
-    el.style.setProperty('--py', (50 - RX * 1.6).toFixed(1) + '%');
-    el.style.setProperty('--gx', (50 + s * 70).toFixed(1) + '%');
-    el.style.setProperty('--gy', (50 - RX * 2.2).toFixed(1) + '%');
-    el.style.setProperty('--ga', '0.85'); el.style.setProperty('--hi', '1');
+    // 기울인 각도만큼 무지개 띠가 카드 위를 지나가고, 많이 기울일수록 진하게
+    const sy = Math.sin(RY * Math.PI / 180), sx = Math.sin(RX * Math.PI / 180);
+    const tilt = Math.min(1, Math.hypot(sy, sx) * 2.4);
+    for (const n of el.querySelectorAll('.holo, .glare')) n.style.transition = anim ? 'background-position .7s, opacity .7s' : 'none';
+    el.style.setProperty('--px', (50 + sy * 95).toFixed(1) + '%');
+    el.style.setProperty('--py', (50 + sx * 95).toFixed(1) + '%');
+    el.style.setProperty('--gx', (50 - sy * 80).toFixed(1) + '%');
+    el.style.setProperty('--gy', (50 - sx * 80).toFixed(1) + '%');
+    el.style.setProperty('--hi', (0.18 + 1.0 * tilt).toFixed(3));
+    el.style.setProperty('--ga', (0.15 + 0.75 * tilt).toFixed(3));
   };
   apply(false);
   spin.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY }; spin.setPointerCapture(e.pointerId); spin.style.cursor = 'grabbing'; };
   spin.onpointermove = e => {
-    if (drag) { ry += (e.clientX - drag.x) * 0.6; rx = Math.max(-45, Math.min(45, rx - (e.clientY - drag.y) * 0.4)); drag = { x: e.clientX, y: e.clientY }; apply(false); }
+    if (drag) { ry += (e.clientX - drag.x) * 0.6; rx = Math.max(-50, Math.min(50, rx + (e.clientY - drag.y) * 0.45)); drag = { x: e.clientX, y: e.clientY }; apply(false); }
     else { const r = spin.getBoundingClientRect(); hov = { x: (e.clientX - r.left) / r.width - 0.5, y: (e.clientY - r.top) / r.height - 0.5 }; apply(false); }
   };
   spin.onpointerup = () => { if (!drag) return; drag = null; spin.style.cursor = 'grab'; ry = Math.round(ry / 180) * 180; rx = 0; apply(true); };

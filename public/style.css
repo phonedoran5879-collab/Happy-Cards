@@ -676,3 +676,5 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 .g-look{position:absolute;right:0;bottom:-2px;z-index:7;width:26px;height:26px;padding:0;border-radius:50%;font-size:14px;min-height:0;background:rgba(20,12,4,.78)!important;box-shadow:0 0 0 1px rgba(255,215,94,.6),0 3px 8px rgba(0,0,0,.5)!important;opacity:.85}
 .g-look:hover{opacity:1;filter:brightness(1.3)}
 .g-look::before,.g-look::after{display:none}
+/* 뷰어: 홀로는 대기 애니메이션 없이 기울기에만 반응 */
+.cardv.vt .holo{animation:none}
