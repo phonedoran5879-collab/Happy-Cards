@@ -19,7 +19,7 @@ let gtao = null, shadowDirty = true;
 const tweens = [], particles = [], flickers = [], sways = [];
 const cardMeshes = new Map();
 const shaderMats = new Set();
-const levers = [], slotHits = [];
+const levers = [], slotHits = [], pileHits = [];
 const turnStrips = { 1: [], [-1]: [] }, lampLights = {};
 const labels = {}, stacks = {};
 const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -514,7 +514,7 @@ export function setLayout(team) {
   TEAM = !!team;
   for (const m of [...cardMeshes.values()]) { scene.remove(m); }
   cardMeshes.clear();
-  boardG.clear(); slotHits.length = 0;
+  boardG.clear(); slotHits.length = 0; pileHits.length = 0;
   for (const k of Object.keys(stacks)) delete stacks[k];
   for (const k of Object.keys(labels)) { if (k.includes('|grave') || k.includes('|deck')) delete labels[k]; }
   buildSlots();
@@ -540,6 +540,7 @@ function buildSlots() {
       const st = new THREE.Mesh(new RoundedBoxGeometry(CARD_W, 1, CARD_H, 2, 0.02), [side, side, new THREE.MeshStandardMaterial({ map: backT, roughness: 0.45 }), side, side, side]);
       st.position.copy(pos); st.scale.y = 0.001; st.visible = false; st.castShadow = true; boardG.add(st);
       stacks[`${sgn}|${k}`] = st;
+      if (k === 'grave') { const ph = new THREE.Mesh(slotHitGeo, new THREE.MeshBasicMaterial({ visible: false })); ph.position.set(pos.x, 0.25, pos.z); ph.userData = { pileHit: true, sgn, pile: 'grave' }; boardG.add(ph); pileHits.push(ph); }
       const lb = textSprite(k === 'grave' ? '묘지' : '덱', { size: 0.2, color: k === 'grave' ? '#d6c4ff' : '#ffe7a8' });
       lb.position.set(pos.x, 0.5, pos.z); boardG.add(lb); labels[`${sgn}|${k}`] = lb;
     }
@@ -979,11 +980,12 @@ function loop(now) {
 function pickAt(cx, cy) {
   ndc.set((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, cam);
-  const objs = [...cardMeshes.values()].filter(m => !m.userData.dying).concat(levers.map(l => l.hit), slotHits);
+  const objs = [...cardMeshes.values()].filter(m => !m.userData.dying).concat(levers.map(l => l.hit), slotHits, pileHits);
   const hit = raycaster.intersectObjects(objs, false)[0];
   if (!hit) return null;
   const o = hit.object, d = o.userData;
   if (d.leverHit) return { lever: d.kind, side: d.sgn === 1 ? me : 1 - me, obj: o };
+  if (d.pileHit) return { pile: d.pile, side: d.sgn === 1 ? me : 1 - me, obj: o };
   if (d.slotHit) {
     const side = d.sgn === 1 ? me : 1 - me;
     for (const m of cardMeshes.values()) if (m.userData.side === side && m.userData.kind === d.kind && m.userData.slot === d.slot && !m.userData.dying) return { ...m.userData, obj: m };

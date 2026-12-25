@@ -817,3 +817,10 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 .tour-rematch{margin:6px 0;padding:8px 12px;border-radius:10px;background:rgba(120,200,255,.12);box-shadow:inset 0 0 0 1px rgba(120,200,255,.4);font-weight:800;color:#d8efff}
 .tour-rule{padding:3px 10px;border-radius:10px;background:rgba(255,120,80,.14);box-shadow:inset 0 0 0 1px rgba(255,140,100,.45);font-weight:900;font-size:12px;color:#ffd4c0}
 .lobby-box .big{white-space:normal;min-width:0}.lobby-box #lb-quick small{font-size:12px;opacity:.85;margin-left:6px}
+.stb.charge,.st-charge{animation:chargePulse .6s ease-in-out infinite}@keyframes chargePulse{50%{filter:drop-shadow(0 0 6px #ff6a00) brightness(1.4)}}
+/* 묘지 보기 */
+.grave-v{display:flex;flex-direction:column;gap:8px;min-width:min(640px,86vw)}
+.grave-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;max-height:60vh;overflow-y:auto;padding:4px}
+.grave-grid .gcard{cursor:pointer;filter:grayscale(.35) brightness(.85);transition:filter .2s,transform .2s}
+.grave-grid .gcard:hover{filter:none;transform:translateY(-3px)}
+.grave-grid .gcard.last{filter:none;outline:2px solid #b89aff;border-radius:10px}

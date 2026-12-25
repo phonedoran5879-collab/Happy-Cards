@@ -107,6 +107,7 @@ export function statusList(inst) {
   if (st.clingT) o.push({ k: 'cling', i: '🍋', v: st.cling, c: '#ffe14a', l: `들러붙음 ${st.cling} (${st.clingT}턴)` });
   if (st.empT) o.push({ k: 'emp', i: '📢', v: st.emp, c: '#ffb36b', l: `강화 공격력 +${st.emp}` });
   if (st.tired) o.push({ k: 'tired', i: '💤', v: '', c: '#aab', l: '이번 턴 행동 불가' });
+  if (st.charge) o.push({ k: 'charge', i: '💣', v: '', c: '#ff7a3a', l: '폭발 충전 중! 다음 턴 시작에 터짐 (지금 쓰러뜨리면 불발)' });
   if (st.reflect) o.push({ k: 'reflect', i: '🪞', v: '', c: '#bfe3ff', l: '반사 (다음 공격·능력 1번 되돌림)' });
   if (st.bounty) o.push({ k: 'bounty', i: '💰', v: st.bounty, c: '#ffd75e', l: `현상금 — 쓰러뜨린 쪽 예비 카드 +${st.bounty}` });
   if (st.taunt || (inst.traits || []).some(t => t.kind === 'taunt')) o.push({ k: 'taunt', i: '📣', v: '', c: '#ffd34d', l: '도발' });

@@ -331,6 +331,26 @@ function renderMemberTags(v) {
 }
 addEventListener('resize', () => view && renderMemberTags(view));
 setInterval(() => { if (cur === 'game' && view && view.mode === 'team') renderMemberTags(view); }, 700);
+// ⚰️ 묘지 보기 (내 묘지 / 상대 묘지)
+function openGrave(side = myIdx) {
+  const v = view; if (!v || !v.sides || !v.sides[side]) return;
+  sfx('click');
+  const body = h('div', { class: 'grave-v' });
+  const draw = sd => {
+    body.innerHTML = '';
+    const G = (v.sides[sd].grave || []).slice().reverse();      // 최근에 쓰러진 카드부터
+    body.append(h('div', { class: 'tabs sm' }, ...[[myIdx, v.spectator ? `${v.players[myIdx].name}` : '내 묘지'], [1 - myIdx, v.spectator ? `${v.players[1 - myIdx].name}` : '상대 묘지']].map(([s0, l]) =>
+      h('button', { class: s0 === sd ? 'on' : '', onclick: () => draw(s0) }, `${l} (${(v.sides[s0].grave || []).length})`))));
+    if (!G.length) { body.append(h('div', { class: 'dim', style: 'padding:20px;text-align:center' }, '아직 묘지에 카드가 없어요')); return; }
+    body.append(h('div', { class: 'dim small' }, '왼쪽부터 최근에 묘지로 간 카드 · 클릭하면 자세히'));
+    const g = h('div', { class: 'grave-grid' });
+    G.forEach((id, k) => { const c = CS.CARDS.get(id); if (!c) return; const w = h('div', { class: 'gcard' + (k === 0 ? ' last' : '') }, cardEl(c), h('div', { class: 'gname' }, c.name)); w.onclick = () => openViewer(c); g.append(w); });
+    body.append(g);
+  };
+  draw(side);
+  modal('⚰️ 묘지', body, [['닫기', 'ghost']]);
+}
+$('#b-grave').onclick = () => openGrave(myIdx);
 function renderTeamCtl(v) {
   renderMemberTags(v);
   const el = $('#team-ctl');
@@ -647,6 +667,7 @@ function clearSel() {
 function findInst(side, kind, slot) { const s = view.sides[side]; return s && s.field[kind][slot]; }
 function onBoardPick(hit) {
   const v = view; if (!v || !v.sides || !v.sides.length) return;
+  if (hit && hit.pile === 'grave') return openGrave(hit.side);
   if (v.spectator) { if (hit && hit.iid && !hit.hidden) openViewerByHit(hit); return; }   // 관전 중엔 보기만
   if (hit && hit.lever) { if (v.phase === 'draw' && hit.side === myIdx) pull(hit.lever); else if (v.phase === 'draw') toast('상대의 소환 오브입니다'); return; }
   if (!hit || !hit.iid) { clearSel(); return; }

@@ -91,7 +91,7 @@ const META = {
     inferno:      { label: '업화', icon: '🔥', target: 'none', desc: '모든 적에게 화상 {v} (2턴)' },
     weaken:       { label: '위압', icon: '👹', target: 'none', desc: '모든 적 공격력 -{v}' },
     quake:        { label: '지진', icon: '🌋', target: 'none', desc: '자신을 뺀 모든 몬스터(아군 포함)에게 {v} 데미지' },
-    selfdestruct: { label: '자폭', icon: '💣', target: 'none', desc: '모든 적에게 {v} 데미지, 다른 아군 모두에게도 {vh} 데미지(절반) 후 자신은 사망 (상대 +1점)' },
+    selfdestruct: { label: '자폭', icon: '💣', target: 'none', desc: '한 턴 충전 후 다음 내 턴 시작에 폭발! 모든 적에게 {v} 데미지, 다른 아군에게 {vh} 데미지(절반), 자신은 사망 (상대 +1점) · 충전 중에 쓰러지면 불발' },
     spellbreak:   { label: '마법 파쇄', icon: '🔨', target: 'none', desc: '상대 필드 마법 카드 {v}장 파괴' },
     heal:         { label: '치유', icon: '💖', target: 'ally', desc: '아군 하나 체력 {v} 회복' },
     shield:       { label: '수호', icon: '🛡️', target: 'ally', desc: '아군 하나에게 보호막 {v}' },
@@ -690,7 +690,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v9.1 (2026-12-25 새 2:2·덱 프리셋·빠른 결투·관전·토너 상)';
+const APP_VERSION = 'v9.1.4 (2026-12-25 묘지 보기)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -799,6 +799,7 @@ app.post('/api/decks/use', auth, (req, res) => {
   const u = req.user, D = decksOf(u), slot = clampInt(req.body.slot, 0, RULES.DECK_PRESETS - 1, 0);
   if (!D[slot]) { D[slot] = { name: `덱 ${slot + 1}`, monsters: [], magics: [] }; }
   u.deckSlot = slot; u.deck = { monsters: D[slot].monsters.slice(), magics: D[slot].magics.slice() }; cleanDeck(u);
+  D[slot].monsters = u.deck.monsters.slice(); D[slot].magics = u.deck.magics.slice();
   save(); res.json({ user: pubUser(u), ready: deckReady(u) });
 });
 app.post('/api/decks/rename', auth, (req, res) => {
@@ -1357,7 +1358,7 @@ function mkInst(cardId) {
   if (c.type === 'monster') {
     const m = { iid: rid(10), cardId, hp: c.hp, maxHp: c.hp, atk: c.atk, shield: 0, revived: false, endured: false,
       traits: c.traits.map(t => ({ ...t })), ability: c.ability ? { ...c.ability } : null,
-      st: { poison: 0, burn: 0, burnT: 0, stun: 0, silence: 0, vuln: 0, taunt: false, stealth: false, fear: 0, cling: 0, clingT: 0, emp: 0, empT: 0, tired: 0, reflect: 0, bounty: 0 }, used: 0, half: false };
+      st: { poison: 0, burn: 0, burnT: 0, stun: 0, silence: 0, vuln: 0, taunt: false, stealth: false, fear: 0, cling: 0, clingT: 0, emp: 0, empT: 0, tired: 0, reflect: 0, bounty: 0, charge: 0 }, used: 0, half: false };
     m.shield = tv(m, 'barrier');
     m.st.stealth = !!tv(m, 'stealth');
     return m;
@@ -1569,7 +1570,10 @@ function startTurn(g) {
   log(g, `── ${pn(g, p)}의 턴 (${g.turnNo}) ──`);
   if (g.mode === 'team' && !g.sim) { g.ctl[p] = (g.ctl[p] + 1) % 2; const c = ctlOf(g, p); if (c >= 0) log(g, `🎮 이번 턴 조종: ${g.players[c].name}`); }
   fireTraps(g, 1 - p, 'on_enemy_turn', {});
-  for (let i = 0; i < 3; i++) {
+  // 💣 지난 턴에 충전한 자폭 몬스터가 먼저 터짐
+  for (let i = 0; i < s.field.m.length; i++) { const m = s.field.m[i]; if (m && m.st.charge) explode(g, p, i); }
+  tidyPending(g); checkWin(g); if (g.phase !== 'battle') return;
+  for (let i = 0; i < s.field.m.length; i++) {
     const m = s.field.m[i]; if (!m) continue;
     if (m.st.poison > 0) { damage(g, null, { side: p, slot: i }, m.st.poison, { status: 'poison' }); m.st.poison = Math.max(0, m.st.poison - 1); }
     if (s.field.m[i] !== m) continue;
@@ -1891,6 +1895,16 @@ function frightened(g, u) {
   if (Math.random() < 0.5) { fx(g, { t: 'fail', iid: u.iid }); log(g, `😱 ${nm(u)}이(가) 놀라서 얼어붙었다! (행동 실패)`); return true; }
   log(g, `${nm(u)}이(가) 놀람을 이겨냈다!`); return false;
 }
+// 충전이 끝난 자폭 몬스터 폭발
+function explode(g, p, f) {
+  const me = g.sides[p], op = g.sides[1 - p], u = me.field.m[f]; if (!u) return;
+  const v = u.chargeV || (u.ability || {}).value || 0, src = { side: p, slot: f }, pierce = !!tv(u, 'pierce');
+  u.st.charge = 0;
+  fx(g, { t: 'crit', iid: u.iid }); log(g, `💥 ${nm(u)} 대폭발!`);
+  for (const i of alive(op)) damage(g, src, { side: 1 - p, slot: i }, v, { pierce });
+  { const half = Math.ceil(v / 2); if (half > 0) for (const i of alive(me)) if (i !== f) damage(g, src, { side: p, slot: i }, half, {}); }
+  if (me.field.m[f] === u) { u.hp = 0; kill(g, p, f, { noRevive: true }); }
+}
 function useAbility(g, p, f, ti) {
   const me = g.sides[p], op = g.sides[1 - p], u = me.field.m[f];
   const ab = u.ability, v = ab.value;
@@ -1928,10 +1942,10 @@ function useAbility(g, p, f, ti) {
       for (const i of alive(op)) damage(g, src, { side: 1 - p, slot: i }, v, {});
       for (const i of alive(me)) if (i !== f) damage(g, src, { side: p, slot: i }, v, {});
       break;
-    case 'selfdestruct':
-      for (const i of alive(op)) damage(g, src, { side: 1 - p, slot: i }, v, { pierce });
-      { const half = Math.ceil(v / 2); if (half > 0) for (const i of alive(me)) if (i !== f) damage(g, src, { side: p, slot: i }, half, {}); }
-      if (self()) { u.hp = 0; kill(g, p, f, { noRevive: true }); }
+    case 'selfdestruct':                                          // 💣 바로 안 터지고 한 턴 충전 → 다음 내 턴 시작에 폭발
+      u.st.charge = 1; u.chargeV = v;
+      fx(g, { t: 'status', iid: u.iid, s: 'charge' });
+      log(g, `💣 ${nm(u)}: 폭발 충전 시작! 다음 내 턴 시작에 터집니다 (그 전에 쓰러뜨리면 불발)`);
       break;
     case 'spellbreak': destroyMagic(g, 1 - p, v); break;
     case 'heal': heal(g, al, v); break;
