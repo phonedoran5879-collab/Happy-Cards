@@ -1,13 +1,20 @@
 // 효과음 (WebAudio 합성 — 외부 파일 없음)
-let ac = null, master = null;
+let ac = null, master = null, limiter = null;
 export let muted = localStorage.getItem('ca_mute') === '1';
 export function setMuted(v) { muted = v; localStorage.setItem('ca_mute', v ? '1' : '0'); }
 function ctx() {
-  if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = 0.5; master.connect(ac.destination); }
+  if (!ac) {
+    ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
+    // 마지막 단 리미터: 효과음+음악이 겹쳐도 소리가 찢어지지(클리핑) 않게
+    limiter = ac.createDynamicsCompressor(); limiter.threshold.value = -4; limiter.knee.value = 2; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.12;
+    limiter.connect(ac.destination);
+    master = ac.createGain(); master.gain.value = 0.5; master.connect(limiter);
+  }
   if (ac.state !== 'running') ac.resume().catch(() => {});
   return ac;
 }
 export function audio() { return ctx(); }
+export function outBus() { ctx(); return limiter; }
 function tone(f, dur, type = 'sine', vol = 0.2, slide = 0, delay = 0) {
   const a = ctx(), t = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
   o.type = type; o.frequency.setValueAtTime(f, t);

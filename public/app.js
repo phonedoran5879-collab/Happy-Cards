@@ -1,4 +1,4 @@
-import { state as CS, cardEl, describe, statusList, PATTERN_NAMES, PALETTE_NAMES, AREA_NAMES, RARITY_COLOR, renderCard, canvasUrl, serialText, serialTags, FRAME_NAMES, FX_NAMES } from './cards.js';
+import { state as CS, cardEl, describe, statusList, PATTERN_NAMES, PALETTE_NAMES, AREA_NAMES, RARITY_COLOR, renderCard, canvasUrl, prewarm, serialText, serialTags, FRAME_NAMES, FX_NAMES, ENGRAVE_NAMES, drawBack } from './cards.js';
 import { openDraw } from './draw.js';
 import * as B from './scene.js';
 import { sfx, muted, setMuted } from './sound.js';
@@ -65,6 +65,7 @@ function updateTop() {
   $('#tb-name').textContent = ME.name;
   $('#tb-rec').textContent = `${ME.wins}승 ${ME.losses}패`;
   $('#tb-coins').textContent = `💰 ${ME.coins}`;
+  if (cur !== 'game' && ME.cos) { try { B.setSkins(ME.cos); } catch (e) {} }
   $('#tb-tix').textContent = `🎫 ${ME.tickets || 0}`;
   $$('.mk-coins').forEach(x => x.textContent = `💰 ${ME.coins}`);
   if (ME.title) { $('#tb-name').innerHTML = ''; $('#tb-name').append(h('span', { class: 'ttl' }, ME.title), ME.name); }
@@ -198,7 +199,9 @@ $('#m-coupon').onclick = async () => {
 /* ================= 메뉴 ================= */
 $('#m-battle').onclick = () => { sfx('click'); show('lobby'); };
 $('#m-shop').onclick = () => { sfx('click'); openShop(); };
-$('#m-coll').onclick = () => { sfx('click'); openColl(); };
+$('#m-coll').onclick = () => { sfx('click'); openColl('coll'); };
+$('#m-deck').onclick = () => { sfx('click'); openColl('deck'); };
+$('#m-cos').onclick = () => { sfx('click'); openCos(); };
 $('#m-rules').onclick = $('#b-rules').onclick = () => $('#rules').classList.remove('hidden');
 $('#rules-close').onclick = () => $('#rules').classList.add('hidden');
 $('#m-admin').onclick = () => { sfx('click'); openAdmin(); };
@@ -212,6 +215,7 @@ function connect() {
   if (socket) socket.disconnect();
   socket = io({ auth: { token } });
   socket.on('game:state', (v, fx) => onState(v, fx));
+  socket.on('game:emote', m => { if (cur === 'game') showEmote(m); });
   socket.on('notify', onNotify);
   socket.on('tourney:update', () => { if (cur === 'tour') renderTour(); });
   socket.on('connect_error', e => { if (e.message === 'auth') { toast('다시 로그인해주세요', true); $('#btn-logout').click(); } });
@@ -239,6 +243,9 @@ function modal(title, body, btns = [['확인', 'gold']]) {
 }
 $('#lb-back').onclick = () => show('menu');
 $('#lb-create').onclick = () => socket.emit('room:create', {}, r => { if (r.error) toast(r.error, true); });
+$('#lb-team').onclick = () => socket.emit('room:create', { mode: 'team' }, r => { if (r.error) toast(r.error, true); });
+$('#rm-swap').onclick = () => socket.emit('room:team', {}, r => { if (r.error) toast(r.error, true); });
+document.querySelectorAll('[data-ai]').forEach(b => { b.onclick = () => socket.emit('room:ai', { level: b.dataset.ai }, r => { if (r.error) toast(r.error, true); }); });
 $('#lb-join').onclick = () => socket.emit('room:join', { code: $('#lb-code').value }, r => { if (r.error) toast(r.error, true); });
 $('#lb-code').addEventListener('keydown', e => { if (e.key === 'Enter') $('#lb-join').click(); });
 $('#rm-leave').onclick = () => { socket.emit('room:leave', {}); view = null; show('lobby'); };
@@ -247,7 +254,16 @@ $('#rm-copy').onclick = () => { navigator.clipboard && navigator.clipboard.write
 function renderRoom() {
   $('#rm-code').textContent = view.code;
   $('#rm-players').innerHTML = '';
-  view.players.forEach((p, i) => $('#rm-players').append(h('div', { class: 'rm-p' }, `${i === 0 ? '👑 ' : ''}${p.name}${i === view.me ? ' (나)' : ''}`)));
+  const team = view.mode === 'team';
+  $('#rm-swap').classList.toggle('hidden', !team);
+  $('#rm-wait').textContent = team ? `4명이 모이면 바로 시작합니다… (${view.members.length}/4)` : '상대가 들어오면 바로 시작합니다…';
+  if (team) {
+    for (const t of [0, 1]) {
+      const mem = view.members.filter(m => m.team === t);
+      $('#rm-players').append(h('div', { class: 'rm-team t' + t }, h('b', {}, t ? '🔵 블루 팀' : '🔴 레드 팀'),
+        ...[0, 1].map(k => mem[k] ? h('div', { class: 'rm-p' }, `${mem[k].name}${mem[k].me ? ' (나)' : ''}`) : h('div', { class: 'rm-p empty' }, '빈 자리'))));
+    }
+  } else view.players.forEach((p, i) => $('#rm-players').append(h('div', { class: 'rm-p' }, `${i === 0 ? '👑 ' : ''}${p.name}${i === view.me ? ' (나)' : ''}`)));
 }
 
 /* ================= 게임 상태 ================= */
@@ -259,9 +275,20 @@ function onState(v, fx) {
   if (cur !== 'game') {
     show('game'); B.clearBoard(); clearSel();
     lastTurnNo = -1; lastPhase = ''; overShown = false; placeSel = { m: new Set(), g: new Set() }; lastDrawn = 0; trayKey = ''; seenTray = new Set();
-    $('#over-panel').classList.add('hidden'); $('#log-panel').classList.add('hidden');
+    $('#over-panel').classList.add('hidden'); $('#log-panel').classList.add('hidden'); $('#over-back').classList.add('hidden');
+    trayEls = new Map();
+    // 덱 카드를 미리 그려둬서 레버 당길 때 멈칫하지 않게
+    if (ME && ME.deck) prewarm([...ME.deck.monsters, ...ME.deck.magics].map(id => CS.CARDS.get(id)));
   }
-  chain = chain.then(() => { combo = [0, 0]; return B.playFx(fx || [], myIdx); }).then(() => { B.sync(v, myIdx); renderHud(v); }).catch(e => console.error(e));
+  chain = chain.then(() => { combo = [0, 0]; return B.playFx(fx || [], myIdx); }).then(() => { B.sync(v, myIdx); renderHud(v); renderTeamCtl(v); }).catch(e => console.error(e));
+}
+// 2:2 — 이번 턴 누가 조종하는지
+function renderTeamCtl(v) {
+  const el = $('#team-ctl');
+  if (v.mode !== 'team' || v.phase !== 'battle') return el.classList.add('hidden');
+  el.classList.remove('hidden');
+  el.className = v.teamWait ? 'wait' : v.turn === v.me ? 'mine' : 'op';
+  el.textContent = v.teamWait ? `🤝 팀원 ${v.teamWait} 님이 조종하는 중 — 같이 작전을 짜 보세요!` : v.turn === v.me ? '🎮 내가 조종할 차례!' : `⏳ 상대 팀 (${v.ctlName}) 차례`;
 }
 function banner(text, kind = '') {
   const b = $('#big-banner'); b.innerHTML = ''; b.className = 'px ' + kind; b.append(h('i', { class: 'bn-lines' }), h('span', {}, text)); void b.offsetWidth; b.classList.add('go');
@@ -390,7 +417,7 @@ function renderPhasePanel(v) {
   const me = v.sides[myIdx], op = v.sides[1 - myIdx];
   if (v.phase === 'rps') {
     pp.classList.remove('hidden');
-    pp.append(h('div', { class: 'pt px' }, '가위바위보!'), h('div', { class: 'ps' }, '이긴 사람이 선공이고, 카드도 먼저 배치합니다.'));
+    pp.append(h('div', { class: 'pt px' }, '가위바위보!'), h('div', { class: 'ps' }, '이긴 사람이 선공! 카드는 진 사람이 먼저 내고, 이긴 사람은 그걸 보고 나중에 냅니다.'));
     if (v.rpsLast && v.rpsLast.result === 'draw') {
       pp.append(h('div', { class: 'rps-res' }, h('div', {}, RPS_E[v.rpsLast.choices[myIdx]], h('small', {}, '나')), 'VS', h('div', {}, RPS_E[v.rpsLast.choices[1 - myIdx]], h('small', {}, '상대'))), h('div', { class: 'ps' }, '비겼습니다! 다시 내세요'));
       if (v.rpsLast.n !== lastRps) { lastRps = v.rpsLast.n; sfx('miss'); }
@@ -421,7 +448,7 @@ function renderPhasePanel(v) {
       pp.append(h('div', { class: 'pt px' }, '필드에 낼 카드를 고르세요'),
         h('div', { class: 'ps' }, `몬스터 ${nm}/${needM} · 마법 ${ng}/${needG} — 남은 카드는 예비 카드가 됩니다`));
       if (v.placer === myIdx) pp.append(h('button', { class: 'gold', disabled: nm !== needM || ng !== needG, onclick: confirmPlace }, '✔ 배치 확정'));
-      else pp.append(h('div', { class: 'ps dim' }, '가위바위보 승자가 먼저 배치하는 중… (미리 골라두세요)'));
+      else pp.append(h('div', { class: 'ps dim' }, '상대가 먼저 배치하는 중… (미리 골라두세요)'));
     }
   } else if (v.phase === 'battle' && v.pending) {
     pp.classList.remove('hidden');
@@ -506,12 +533,21 @@ function renderTray(v) {
   if (!items.filter(x => x !== 'sep').length) { wrap.classList.add('hidden'); document.documentElement.style.setProperty('--trayH', '0px'); trayKey = ''; return; }
   wrap.classList.remove('hidden'); title.textContent = ttl;
   if (key !== trayKey) {
-    trayKey = key; tray.innerHTML = '';
-    for (const it of items) tray.append(it === 'sep' ? h('div', { class: 'tsep' }) : trayCard(it.id, it.label, it.kind, it));
+    trayKey = key;
+    // 이미 만든 카드 칸은 다시 만들지 않고 재사용 (뽑을 때마다 전부 다시 그리던 렉 제거)
+    const next = new Map(), frag = document.createDocumentFragment();
+    items.forEach((it, n) => {
+      if (it === 'sep') { frag.append(h('div', { class: 'tsep' })); return; }
+      const k = `${v.phase === 'battle' ? 'b' : 'd'}|${it.kind}|${it.label}|${it.id}|${n}|${it.sel ? 1 : 0}|${it.dim ? 1 : 0}`;
+      let el = trayEls.get(k);
+      if (!el) el = trayCard(it.id, it.label, it.kind, it); else el.classList.remove('flipin');
+      next.set(k, el); frag.append(el);
+    });
+    trayEls = next; tray.replaceChildren(frag);
   }
   requestAnimationFrame(() => document.documentElement.style.setProperty('--trayH', wrap.offsetHeight + 'px'));
 }
-let seenTray = new Set();
+let seenTray = new Set(), trayEls = new Map();
 function trayFresh(order) { const f = order.filter(k => !seenTray.has(k)); order.forEach(k => seenTray.add(k)); return f; }
 function togglePlace(kind, i) {
   const v = view, me = v.sides[myIdx];
@@ -548,8 +584,8 @@ function onBoardPick(hit) {
     if (!ok) { toast(hit.side !== myIdx && targeting.want === 'enemy' ? '그 몬스터는 노릴 수 없습니다 (도발·은신)' : '올바른 대상이 아닙니다', true); return; }
     const t = targeting; clearSel();
     if (t.action === 'attack') act({ type: 'attack', from: t.from, target: hit.slot });
-    else if (t.action === 'ability') act({ type: 'ability', from: t.from, target: hit.slot });
-    else if (t.action === 'magic') act({ type: 'magic', slot: t.slot, target: hit.slot });
+    else if (t.action === 'ability') act({ type: 'ability', from: t.from, target: hit.slot, opt: t.opt });
+    else if (t.action === 'magic') act({ type: 'magic', slot: t.slot, target: hit.slot, pick: t.pick });
     return;
   }
   const myTurn = v.phase === 'battle' && v.turn === myIdx && !v.pending;
@@ -560,7 +596,7 @@ function startTargeting(t) {
   targeting = t;
   const side = t.want === 'enemy' ? 1 - myIdx : myIdx;
   const fm = view.sides[side].field.m;
-  const slots = t.want === 'enemy' && t.action !== 'magic' ? view.sides[side].targetable : fm.map((m, i) => (m ? i : -1)).filter(i => i >= 0);
+  const slots = t.want === 'enemy' && t.action !== 'magic' ? (t.free ? view.sides[side].targetableFree : view.sides[side].targetable) : fm.map((m, i) => (m ? i : -1)).filter(i => i >= 0);
   t.slots = slots;
   const list = slots.map(i => fm[i] && fm[i].iid).filter(Boolean);
   if (!list.length) { toast('대상이 없습니다', true); clearSel(); return; }
@@ -578,14 +614,27 @@ function selectOwn(hit) {
   ap.append(h('span', { class: 'ap-name' }, card.name));
   if (hit.kind === 'm') {
     const hasEnemy = view.sides[1 - myIdx].targetable.length > 0, stun = inst.st && inst.st.stun > 0, sil = inst.st && inst.st.silence > 0;
+    const tired0 = !!(inst.st && inst.st.tired);
     if (stun) ap.append(h('span', { class: 'ap-warn' }, '❄ 빙결 — 이번 턴 행동 불가'));
-    ap.append(h('button', { class: 'danger', disabled: !hasEnemy || stun, onclick: () => startTargeting({ action: 'attack', from: hit.slot, want: 'enemy' }) }, `⚔ 공격 (${inst.effAtk})`));
+    if (tired0) ap.append(h('span', { class: 'ap-warn' }, '💤 교장의 명령 — 이번 턴은 대기 (다음 턴에 강화된 공격!)'));
+    if (inst.st && inst.st.fear) ap.append(h('span', { class: 'ap-warn' }, '😱 놀람 — 다음 행동이 50% 확률로 실패'));
+    ap.append(h('button', { class: 'danger', disabled: !hasEnemy || stun || tired0, onclick: () => startTargeting({ action: 'attack', from: hit.slot, want: 'enemy' }) }, `⚔ 공격 (${inst.effAtk})`));
     if (inst.ability) {
-      const def = CS.META.abilities[inst.ability.kind];
-      ap.append(h('button', { class: 'gold', disabled: stun || sil || (def.target === 'enemy' && !hasEnemy), title: def.desc.replace(/\{v\}/g, inst.ability.value), onclick: () => {
-        if (def.target === 'none') { if (confirm(`[${inst.ability.name}] 사용? (턴이 넘어갑니다)`)) { clearSel(); act({ type: 'ability', from: hit.slot }); } }
-        else startTargeting({ action: 'ability', from: hit.slot, want: def.target });
-      } }, sil ? `🔇 ${inst.ability.name} (봉인)` : `✦ ${inst.ability.name}`));
+      const def = CS.META.abilities[inst.ability.kind], ab = inst.ability;
+      const left = ab.uses ? ab.uses - (inst.used || 0) : Infinity, tired = !!(inst.st && inst.st.tired);
+      const free = !!ab.free || !!def.free;
+      const go = opt => {
+        if (def.target === 'none') { if (confirm(`[${ab.name}] 사용? (턴이 넘어갑니다)`)) { clearSel(); act({ type: 'ability', from: hit.slot }); } }
+        else startTargeting({ action: 'ability', from: hit.slot, want: def.target, free, opt });
+      };
+      ap.append(h('button', { class: 'gold', disabled: stun || sil || tired || left <= 0 || (def.target === 'enemy' && !hasEnemy && !free), title: def.desc.replace(/\{v\}/g, ab.value).replace(/\{vh\}/g, Math.ceil(ab.value / 2)).replace(/\{v2\}/g, ab.value2 != null ? ab.value2 : def.v2def).replace(/\{v4\}/g, Math.max(1, Math.round(ab.value / 4))), onclick: () => {
+        if (def.choice) {
+          const v = ab.value, v2 = ab.value2 != null ? ab.value2 : def.v2def;
+          modal(`🗿 ${ab.name}`, h('div', {}, '어느 쪽을 고를까요?'), [
+            [`A: 적에게 ${v} 데미지 후 산화`, 'danger', () => { go('a'); }],
+            [`B: 적에게 ${Math.max(1, Math.round(v / 4))} + 아군 ${v2} 회복`, 'teal', () => { go('b'); }], ['취소', 'ghost']]);
+        } else go();
+      } }, sil ? `🔇 ${ab.name} (봉인)` : tired ? `💤 ${ab.name}` : left <= 0 ? `✦ ${ab.name} (다 씀)` : `✦ ${ab.name}${ab.uses ? ` (${left}/${ab.uses})` : ''}`));
     }
   } else if (inst.trap) {
     const tr = CS.META.triggers[inst.trigger.kind], ef = CS.META.trapEffects[inst.effect.kind] || CS.META.magics[inst.effect.kind];
@@ -594,6 +643,14 @@ function selectOwn(hit) {
     const def = CS.META.magics[inst.effect.kind];
     ap.append(h('button', { class: 'teal', disabled: view.magicLeft <= 0, onclick: () => {
       if (def.target === 'none') { clearSel(); act({ type: 'magic', slot: hit.slot }); }
+      else if (def.pick) {
+        const res = (view.sides[myIdx].reserveM || []);
+        if (!res.length) return toast('예비 몬스터가 없어요', true);
+        const row = h('div', { class: 'row wrap', style: 'justify-content:center' });
+        const ov = modal(`${def.icon} ${def.label} — 들여보낼 예비 몬스터`, row, [['취소', 'ghost']]);
+        res.forEach((id, k) => { const c = CS.CARDS.get(id); if (!c) return; const w = h('div', { class: 'gcard pick-res' }, cardEl(c), h('div', { class: 'gname' }, c.name));
+          w.onclick = () => { ov.remove(); startTargeting({ action: 'magic', slot: hit.slot, want: 'ally', pick: k }); }; row.append(w); });
+      }
       else startTargeting({ action: 'magic', slot: hit.slot, want: def.target });
     } }, view.magicLeft <= 0 ? '이번 턴 마법 다 씀' : `✦ ${def.icon} ${def.label} 사용`));
   }
@@ -626,11 +683,15 @@ function showOver(v) {
   op.append(h('div', { class: 'ot px', style: `color:${draw ? '#bfe3ff' : win ? '#ffd77a' : '#ff8a7a'}` }, draw ? '🤝 무승부' : win ? '🏆 승리!' : '패배…'),
     h('div', {}, v.overReason),
     h('div', { class: 'coins rw-total' }, `+💰 ${v.rewards ? v.rewards[myIdx] : 0}`),
-    v.rewardDetail && v.rewardDetail.length ? h('div', { class: 'rw-list' }, ...v.rewardDetail.map(([l, c]) => h('div', { class: 'rw-it' }, h('span', {}, l), h('b', {}, `+${c}`)))) : '',
-    h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => op.classList.add('hidden') }, '필드 보기'), h('button', { class: 'gold', onclick: leaveGame }, '로비로')));
+    v.rewardDetail && v.rewardDetail.length ? h('div', { class: 'rw-list' }, ...v.rewardDetail.map(([l, c]) => h('div', { class: 'rw-it' }, h('span', {}, l), h('b', {}, c >= 0 ? `+${c}` : `${c}`)))) : '',
+    h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { op.classList.add('hidden'); $('#over-back').classList.remove('hidden'); } }, '필드 보기'), h('button', { class: 'gold', onclick: leaveGame }, '로비로'),
+      v.ai ? h('button', { class: 'teal', onclick: () => { const lv = v.ai; leaveGame(); setTimeout(() => socket.emit('room:ai', { level: lv }, r => { if (r.error) toast(r.error, true); }), 150); } }, '🤖 한 판 더') : ''),
+    v.ai ? h('div', { class: 'small dim' }, `오늘 AI 보상 ${v.aiToday} / ${v.aiCap}`) : '');
 }
+$('#ob-lobby').onclick = () => leaveGame();
+$('#ob-result').onclick = () => { $('#over-back').classList.add('hidden'); $('#over-panel').classList.remove('hidden'); };
 function leaveGame() {
-  socket.emit('room:leave', {}); view = null; clearSel();
+  socket.emit('room:leave', {}); view = null; clearSel(); $('#over-back').classList.add('hidden');
   $('#over-panel').classList.add('hidden'); $('#tray-wrap').classList.add('hidden'); $('#phase-panel').classList.add('hidden'); $('#hover-card').classList.add('hidden');
   B.clearBoard(); setTimeout(() => B.demo(), 400);
   seenTray = new Set();
@@ -667,19 +728,20 @@ function onHoverCard(hit) {
 function closeViewer() { $('#viewer').classList.add('hidden'); }
 $('#viewer .v-close').onclick = closeViewer;
 $('#viewer').addEventListener('pointerdown', e => { if (e.target.id === 'viewer') closeViewer(); });
-function openViewer(card, inst, print = null) {
+function openViewer(card, inst, print = null, vopt = {}) {
   if (!card) return;
   sfx('flip');
   const V = $('#viewer'); V.classList.remove('hidden');
   const spin = V.querySelector('.v-spin'); spin.innerHTML = '';
   const el = cardEl(card, { inst, back: true, tilt: false, print }); spin.append(el);
+  el.classList.toggle('missing-v', !!vopt.missing);
   let ry = 0, rx = 0, drag = null, hov = { x: 0, y: 0 };
   el.classList.add('vt');                         // 뷰어에선 홀로가 오직 기울기를 따라감
   const apply = (anim) => {
     const tr = anim ? 'transform .7s cubic-bezier(.2,.9,.3,1.15)' : 'none';
     el.style.transition = tr;
-    const RY = ry + hov.x * 22, RX = rx + hov.y * 18;
-    el.style.transform = `rotateX(${RX}deg) rotateY(${RY}deg)`;
+    const RY = ry + hov.x * 22, RX = rx - hov.y * 18;   // 마우스를 올린 쪽이 살짝 눌림
+    el.style.transform = `perspective(1100px) rotateX(${RX}deg) rotateY(${RY}deg)`;
     // 기울인 각도만큼 무지개 띠가 카드 위를 지나가고, 많이 기울일수록 진하게
     const sy = Math.sin(RY * Math.PI / 180), sx = Math.sin(RX * Math.PI / 180);
     const tilt = Math.min(1, Math.hypot(sy, sx) * 2.4);
@@ -692,12 +754,12 @@ function openViewer(card, inst, print = null) {
     el.style.setProperty('--ga', (0.15 + 0.75 * tilt).toFixed(3));
   };
   apply(false);
-  spin.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY }; spin.setPointerCapture(e.pointerId); spin.style.cursor = 'grabbing'; };
+  spin.onpointerdown = e => { e.preventDefault(); hov = { x: 0, y: 0 }; drag = { x: e.clientX, y: e.clientY }; spin.setPointerCapture(e.pointerId); spin.style.cursor = 'grabbing'; };
   spin.onpointermove = e => {
-    if (drag) { ry += (e.clientX - drag.x) * 0.6; rx = Math.max(-50, Math.min(50, rx + (e.clientY - drag.y) * 0.45)); drag = { x: e.clientX, y: e.clientY }; apply(false); }
+    if (drag) { ry += (e.clientX - drag.x) * 0.6; rx = Math.max(-55, Math.min(55, rx - (e.clientY - drag.y) * 0.5)); /* 잡고 끄는 방향대로: 아래로 끌면 윗면이 앞으로 */ drag = { x: e.clientX, y: e.clientY }; apply(false); }
     else { const r = spin.getBoundingClientRect(); hov = { x: (e.clientX - r.left) / r.width - 0.5, y: (e.clientY - r.top) / r.height - 0.5 }; apply(false); }
   };
-  spin.onpointerup = () => { if (!drag) return; drag = null; spin.style.cursor = 'grab'; ry = Math.round(ry / 180) * 180; rx = 0; apply(true); };
+  spin.onpointercancel = spin.onpointerup = () => { if (!drag) return; drag = null; spin.style.cursor = 'grab'; ry = Math.round(ry / 180) * 180; rx = 0; apply(true); };
   spin.onpointerleave = () => { if (!drag) { hov = { x: 0, y: 0 }; apply(true); } };
 
   const info = V.querySelector('.v-info'); info.innerHTML = '';
@@ -714,6 +776,14 @@ function openViewer(card, inst, print = null) {
   if (card.limited) info.append(h('div', { class: 'vi-lim' }, `🎀 한정판${card.maxCopies ? ` — 전체 ${card.maxCopies}장 중 ${card.issued || 0}장 배포됨` : ''}`));
   if (card.type === 'monster' && card.ability) info.append(h('div', { class: 'dim small' }, '특수능력은 자기 턴에 1번 사용할 수 있으며 공격으로 취급되어 턴이 넘어갑니다.'));
   if (card.desc) info.append(h('div', { class: 'dim', style: 'font-style:italic' }, card.desc));
+  if (vopt.missing) {
+    const inPacks = PACKS.filter(p => p.pool.includes(card.id)).map(p => p.name);
+    info.append(h('div', { class: 'vi-miss' }, '🔒 아직 없는 카드예요', inPacks.length ? h('div', { class: 'small' }, `나오는 곳: ${inPacks.join(', ')}`) : h('div', { class: 'small dim' }, '이벤트·한정 카드일 수 있어요')));
+  } else if (!inst && ME && ME.collection[card.id]) {
+    const xp = (ME.mastery || {})[card.id] || 0, lv = mastLv(card.id), T = CS.META.mastery || [], nx = T[lv];
+    info.append(h('div', { class: 'vi-mast' }, h('b', {}, '⭐ 숙련도 ', h('span', { class: 'mstars-in m' + lv }, '★'.repeat(lv) + '☆'.repeat(5 - lv))),
+      h('div', { class: 'small dim' }, nx ? `대전에 낼수록 올라요 (이기면 2배) — 다음 별까지 ${nx - xp}` : '최고 숙련도! 황금 별 달성')));
+  }
   const baseId = card.id.split('~')[0], base = CS.CARDS.get(baseId) || card;
   if (card.variantName) info.append(h('div', { class: 'vi-var' }, `★ 특별 일러스트 「${card.variantName}」`));
   if (card.set) info.append(h('div', { class: 'dim small' }, `📦 ${card.set}`));
@@ -732,10 +802,17 @@ function openViewer(card, inst, print = null) {
         ...serialTags(pr).map(([t, k]) => h('span', { class: 'stag-in st-' + k }, t)),
         h('span', { class: 'pr-v' }, SRC[p.src] || ''),
         h('span', { class: 'grow' }),
-        h('button', { class: 'ghost xs', onclick: () => sellPrint(pr, base) }, '🏷 판매')));
+        h('button', { class: 'ghost xs' + ((ME.showcase || []).includes(p.p) ? ' on' : ''), title: '내 바인더 맨 위에 자랑하기 (최대 3장)', onclick: () => toggleShowcase(p.p, card, pr) }, (ME.showcase || []).includes(p.p) ? '🏆 해제' : '🏆 자랑'),
+        h('button', { class: 'ghost xs', onclick: () => sellPrint(pr, base) }, '🏷 판매'),
+        h('button', { class: 'ghost xs', onclick: () => auctionPrint(pr, base) }, '🔨 경매')));
     }
     info.append(h('div', { class: 'small', style: 'margin-top:6px' }, `보유 ${mine.length}장 — 번호를 눌러 그 카드 보기`), list);
   }
+}
+async function toggleShowcase(pid, card, pr) {
+  let sc = (ME.showcase || []).slice();
+  if (sc.includes(pid)) sc = sc.filter(x => x !== pid); else { if (sc.length >= 3) return toast('쇼케이스는 3장까지예요. 하나를 먼저 해제하세요', true); sc.push(pid); }
+  try { ME = (await api('/api/showcase', { body: { pids: sc } })).user; toast(sc.includes(pid) ? '🏆 쇼케이스에 올렸어요 — 다른 사람이 내 바인더를 보면 맨 위에 보여요' : '쇼케이스에서 내렸어요'); openViewer(card, null, pr); if (cur === 'coll' && collMode === 'coll') renderCollView(); } catch (e) { toast(e.message, true); }
 }
 // 시리얼 표시용: 발행 한도(한정판·특별판) 붙이기
 function prMax(p) { const base = CS.CARDS.get(p.c); if (!base) return p; const v = p.v ? (base.variants || []).find(x => x.id === p.v) : null; return { ...p, max: v ? v.max : (base.limited ? base.maxCopies : 0) }; }
@@ -743,6 +820,42 @@ function sellPrint(pr, card) {
   const inp = h('input', { type: 'number', min: 1, value: { N: 30, R: 80, SR: 250, UR: 800, LR: 3000 }[card.rarity] || 100 });
   modal('🏷 거래소에 판매', h('div', {}, h('div', {}, `${card.name} · ${serialText(pr)}`), h('div', { class: 'dim small' }, `판매되면 수수료 ${Math.round(CS.META.rules.MARKET_FEE * 100)}%를 뺀 코인을 받아요. 판매 중엔 덱에서 빠집니다.`), fld('가격 (코인)', inp)),
     [['판매 등록', 'gold', async () => { try { ME = (await api('/api/market/list', { body: { pid: pr.p, price: +inp.value } })).user; updateTop(); toast('거래소에 올렸어요'); closeViewer(); if (cur === 'coll') { deckEdit = { monsters: ME.deck.monsters.slice(), magics: ME.deck.magics.slice() }; renderColl(); } } catch (e) { toast(e.message, true); return false; } }], ['취소', 'ghost']]);
+}
+
+function auctionPrint(pr, card) {
+  const base = { N: 30, R: 80, SR: 250, UR: 800, LR: 3000 }[card.rarity] || 100;
+  const st = h('input', { type: 'number', min: 1, value: Math.round(base * 0.6) }), bo = h('input', { type: 'number', min: 0, value: base * 3 });
+  const hr = sel_([['1', '1시간'], ['6', '6시간'], ['24', '24시간']], '6', () => {});
+  modal('🔨 경매에 올리기', h('div', {}, h('div', {}, `${card.name} · ${serialText(pr)}`),
+    h('div', { class: 'dim small' }, `가장 높게 부른 사람에게 팔려요. 입찰금은 미리 맡겨두고, 밀리면 바로 돌려받아요. 끝나기 1분 전 입찰이 들어오면 1분 연장! (수수료 ${Math.round(CS.META.rules.MARKET_FEE * 100)}%)`),
+    fld('시작가', st), fld('즉시 구매가 (0 = 없음)', bo), fld('기간', hr)),
+    [['경매 시작', 'gold', async () => { try { ME = (await api('/api/auctions/create', { body: { pid: pr.p, start: +st.value, buyout: +bo.value, hours: +hr.value } })).user; updateTop(); toast('🔨 경매를 시작했어요'); closeViewer(); if (cur === 'coll') openColl(); } catch (e) { toast(e.message, true); return false; } }], ['취소', 'ghost']]);
+}
+const leftTime = ms => { if (ms <= 0) return '마감'; const m = Math.floor(ms / 60e3); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : m >= 1 ? `${m}분` : `${Math.ceil(ms / 1000)}초`; };
+async function renderAuctions(b) {
+  let L = []; try { L = (await api('/api/auctions')).auctions; } catch (e) { return toast(e.message, true); }
+  let flt = 'all';
+  const g = h('div', { class: 'grid' });
+  const tabs = h('div', { class: 'tabs sm' }, ...[['all', '전체'], ['ending', '⏰ 곧 마감'], ['mine', '내 경매'], ['bid', '내 입찰']].map(([k, l]) => h('button', { class: k === flt ? 'on' : '', onclick: e => { flt = k; [...tabs.children].forEach(x => x.classList.toggle('on', x === e.target)); draw(); } }, l)));
+  b.append(h('div', { class: 'row wrap' }, tabs, h('span', { class: 'dim small' }, '컬렉션에서 카드를 열고 🔨 경매 버튼으로 올릴 수 있어요. 최고가보다 5% 이상 더 불러야 해요.')), g);
+  const draw = () => {
+    g.innerHTML = '';
+    let ls = L.filter(a => flt === 'mine' ? a.sellerName === ME.name : flt === 'bid' ? a.top && a.top.mine : flt === 'ending' ? a.ends - Date.now() < 3600e3 : true).sort((x, y) => x.ends - y.ends);
+    if (!ls.length) g.append(h('div', { class: 'dim' }, '진행 중인 경매가 없어요.'));
+    for (const a of ls) {
+      const mine = a.sellerName === ME.name, inp = h('input', { type: 'number', class: 'auc-in', value: a.minBid, min: a.minBid, onclick: e => e.stopPropagation() });
+      g.append(prTile(a.pr, [
+        h('div', { class: 'auc-top' }, a.top ? `🔨 ${a.top.amt} ${a.top.mine ? '(내 입찰!)' : '· ' + a.top.name}` : `시작가 ${a.start}`),
+        h('div', { class: 'auc-t dim small', 'data-ends': a.ends }, `⏳ ${leftTime(a.ends - Date.now())} · 입찰 ${a.bids}회`),
+        a.buyout ? h('div', { class: 'small', style: 'color:#8aff9a' }, `즉시 구매 ${a.buyout}`) : '',
+        mine ? (a.top ? h('div', { class: 'dim small' }, '내 경매') : h('button', { class: 'ghost xs', onclick: async e => { e.stopPropagation(); try { ME = (await api('/api/auctions/cancel', { body: { id: a.id } })).user; toast('경매를 취소했어요'); renderMarket(); } catch (er) { toast(er.message, true); } } }, '취소'))
+          : h('div', { class: 'row auc-row', onclick: e => e.stopPropagation() }, inp, h('button', { class: 'gold xs', onclick: async () => {
+            try { const r = await api('/api/auctions/bid', { body: { id: a.id, amount: +inp.value } }); ME = r.user; updateTop(); sfx(r.won ? 'rare' : 'coin'); toast(r.won ? '🎉 즉시 구매 성공!' : '입찰했어요! 밀리면 코인은 돌려받아요'); renderMarket(); } catch (er) { toast(er.message, true); } } }, '입찰'),
+            a.buyout ? h('button', { class: 'teal xs', onclick: async () => { if (!confirm(`${a.buyout} 코인에 바로 살까요?`)) return; try { const r = await api('/api/auctions/bid', { body: { id: a.id, amount: a.buyout } }); ME = r.user; updateTop(); sfx('rare'); toast('🎉 즉시 구매 성공!'); renderMarket(); } catch (er) { toast(er.message, true); } } }, '즉구') : '')]));
+    }
+  };
+  draw();
+  clearInterval(renderAuctions.t); renderAuctions.t = setInterval(() => { if (cur !== 'market' || mkTab !== 'auc') return clearInterval(renderAuctions.t); $$('.auc-t').forEach(el => { el.firstChild.textContent = `⏳ ${leftTime(+el.dataset.ends - Date.now())}` + el.firstChild.textContent.replace(/^⏳ [^·]*/, ''); }); }, 1000);
 }
 
 /* ================= 상점 ================= */
@@ -838,19 +951,81 @@ async function openPack(p, ticket = false) {
 }
 
 /* ================= 컬렉션 / 덱 ================= */
-let deckEdit = null, collFilter = 'all';
-async function openColl() {
+let deckEdit = null, collFilter = 'all', collMode = 'coll', collQ = '';
+async function openColl(mode) {
+  if (mode) collMode = mode;
   show('coll');
   await refreshMe();
+  if (!PACKS.length) { try { PACKS = (await api('/api/packs')).packs; } catch (e) {} }
   deckEdit = { monsters: ME.deck.monsters.slice(), magics: ME.deck.magics.slice() };
-  renderColl();
+  setCollMode(collMode);
 }
-$$('#cl-filter button').forEach(b => b.onclick = () => { collFilter = b.dataset.f; $$('#cl-filter button').forEach(x => x.classList.toggle('on', x === b)); renderColl(); });
+function setCollMode(m) {
+  collMode = m;
+  $$('#cl-mode button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('#cl-view-coll').classList.toggle('hidden', m !== 'coll'); $('#cl-view-deck').classList.toggle('hidden', m !== 'deck');
+  $('#cl-title').textContent = m === 'coll' ? '📚 컬렉션' : '🃏 덱 편집';
+  sfx('flip'); m === 'coll' ? renderCollView() : renderColl();
+}
+$$('#cl-mode button').forEach(b => b.onclick = () => setCollMode(b.dataset.m));
+$('#cl-q').oninput = e => { collQ = e.target.value.trim().toLowerCase(); collMode === 'coll' ? renderCollView() : renderColl(); };
+$('#cv-missing').onchange = () => renderCollView();
+$('#cv-sort').onchange = () => renderCollView();
+const mastLv = id => { let l = 0; for (const t of CS.META.mastery || []) if (((ME.mastery || {})[id] || 0) >= t) l++; return l; };
+const starsEl = id => { const l = mastLv(id); return l ? h('div', { class: 'mstars m' + l, title: `숙련도 ★${l} (${(ME.mastery || {})[id] || 0}경험)` }, '★'.repeat(l)) : ''; };
+const passFilter = c => c && (collFilter === 'all' || (collFilter === 'special' ? !!c.variantName : c.type === collFilter)) && (!collQ || c.name.toLowerCase().includes(collQ));
+// 📚 보는 용도의 컬렉션: 전체 도감 + 수집률 + 세트 + 숙련도
+function renderCollView() {
+  const all = [...CS.CARDS.values()].filter(c => !c.id.includes('~') && !c.hidden);
+  const ownedBase = new Set(Object.keys(ME.collection).map(k => k.split('~')[0]));
+  const R = ['N', 'R', 'SR', 'UR', 'LR'], st = $('#cv-stats'); st.innerHTML = '';
+  const have = all.filter(c => ownedBase.has(c.id)).length, pct = all.length ? Math.round(have / all.length * 100) : 0;
+  st.append(
+    h('div', { class: 'cv-big' }, h('div', { class: 'cv-ring', style: `--p:${pct}` }, h('b', {}, pct + '%')), h('div', {}, h('div', { class: 'px' }, `수집 ${have} / ${all.length}`), h('div', { class: 'dim small' }, '서로 다른 카드 기준'))),
+    h('div', { class: 'cv-rar' }, ...R.map(r => { const t = all.filter(c => c.rarity === r), n = t.filter(c => ownedBase.has(c.id)).length; return t.length ? h('div', { class: 'cv-rb' }, h('span', { style: `color:${RARITY_COLOR[r]}` }, r), h('i', {}, h('u', { style: `width:${n / t.length * 100}%;background:${RARITY_COLOR[r]}` })), h('small', {}, `${n}/${t.length}`)) : ''; })),
+    h('div', { class: 'cv-score' }, h('div', { class: 'dim small' }, '컬렉션 점수'), h('div', { class: 'px gold-t' }, (ME.stats.score || 0).toLocaleString()), h('div', { class: 'small' }, `⭐ ★5 카드 ${ME.stats.mastery5 || 0}장 · 특별판 ${ME.stats.variants || 0}장`)));
+  // 세트(카드팩) 앨범
+  const sets = $('#cv-sets'); sets.innerHTML = '';
+  for (const p of PACKS) {
+    const pool = p.pool.filter(id => CS.CARDS.get(id)); if (!pool.length) continue;
+    const n = pool.filter(id => ownedBase.has(id)).length, done = (ME.packDone || []).includes(p.id);
+    sets.append(h('div', { class: 'cv-set' + (done ? ' done' : ''), style: `--pc:${p.color || '#8a5a2b'}` }, h('b', {}, p.name), h('i', {}, h('u', { style: `width:${n / pool.length * 100}%` })), h('small', {}, done ? '✔ 완성' : `${n}/${pool.length}`),
+      n === pool.length && !done ? h('button', { class: 'teal sm', onclick: async () => { try { const r = await api(`/api/packs/${p.id}/complete`, { body: {} }); ME = r.user; updateTop(); sfx('fanfare'); toast(`📖 세트 완성! 💰${r.coins} + 🎫1`); renderCollView(); } catch (e) { toast(e.message, true); } } }, '🎉 보상') : ''));
+  }
+  // 도감 그리드
+  const G = $('#cv-grid'); G.innerHTML = '';
+  const showMissing = $('#cv-missing').checked, sort = $('#cv-sort').value;
+  const lastAt = id => Math.max(0, ...(ME.prints || []).filter(p => keyOf(p) === id).map(p => p.at || 0));
+  let items = [];
+  for (const c of all) {
+    if (!passFilter(c)) continue;
+    const keys = Object.keys(ME.collection).filter(k => k === c.id || k.startsWith(c.id + '~'));
+    if (!keys.length) { if (showMissing && collFilter !== 'special') items.push({ c, n: 0 }); continue; }
+    for (const k of keys) { const kc = CS.CARDS.get(k); if (kc && passFilter(kc)) items.push({ c: kc, n: ME.collection[k] }); }
+  }
+  const S = { rar: (a, b) => RANKS[a.c.rarity] - RANKS[b.c.rarity] || a.c.name.localeCompare(b.c.name), name: (a, b) => a.c.name.localeCompare(b.c.name),
+    mast: (a, b) => mastLv(b.c.id) - mastLv(a.c.id) || ((ME.mastery || {})[b.c.id] || 0) - ((ME.mastery || {})[a.c.id] || 0), cnt: (a, b) => b.n - a.n, new: (a, b) => lastAt(b.c.id) - lastAt(a.c.id) };
+  items.sort((a, b) => (!!b.n - !!a.n) || S[sort](a, b));
+  if (!items.length) G.append(h('div', { class: 'dim' }, '조건에 맞는 카드가 없어요'));
+  for (const { c, n } of items) {
+    if (!n) {
+      const w = h('div', { class: 'gcard missing' }, h('div', { class: 'miss-card', style: `--rc:${RARITY_COLOR[c.rarity]}` }, h('div', { class: 'miss-q' }, '?'), h('div', { class: 'miss-r' }, c.rarity)), h('div', { class: 'gname dim' }, c.name));
+      w.onclick = () => openViewer(c, null, null, { missing: true }); G.append(w); continue;
+    }
+    const best = (ME.prints || []).filter(p => keyOf(p) === c.id).sort((a, b) => a.n - b.n)[0], bpr = best ? prMax(best) : null;
+    const w = h('div', { class: 'gcard view r-' + c.rarity }, h('div', { class: 'cnt' }, `x${n}`), c.variantName ? h('div', { class: 'varcnt' }, '★ 특별') : '', starsEl(c.id),
+      (ME.showcase || []).some(pid => (ME.prints || []).some(p => p.p === pid && keyOf(p) === c.id)) ? h('div', { class: 'sc-badge', title: '쇼케이스' }, '🏆') : '',
+      cardEl(c, { print: bpr }), h('div', { class: 'gname' }, c.name));
+    w.onclick = () => openViewer(c, null, bpr);
+    G.append(w);
+  }
+}
+$$('#cl-filter button').forEach(b => b.onclick = () => { collFilter = b.dataset.f; $$('#cl-filter button').forEach(x => x.classList.toggle('on', x === b)); collMode === 'coll' ? renderCollView() : renderColl(); });
 const RANKS = { LR: 0, UR: 1, SR: 2, R: 3, N: 4 };
 function usedCount(id) { return deckEdit.monsters.filter(x => x === id).length + deckEdit.magics.filter(x => x === id).length; }
 function renderColl() {
   const G = $('#cl-grid'); G.innerHTML = '';
-  const owned = Object.entries(ME.collection).map(([id, n]) => ({ c: CS.CARDS.get(id), n })).filter(x => x.c && (collFilter === 'all' || (collFilter === 'special' ? !!x.c.variantName : x.c.type === collFilter)))
+  const owned = Object.entries(ME.collection).map(([id, n]) => ({ c: CS.CARDS.get(id), n })).filter(x => passFilter(x.c))
     .sort((a, b) => (a.c.type === b.c.type ? 0 : a.c.type === 'monster' ? -1 : 1) || RANKS[a.c.rarity] - RANKS[b.c.rarity] || a.c.name.localeCompare(b.c.name));
   if (!owned.length) G.append(h('div', { class: 'dim' }, '카드가 없습니다. 카드팩을 뽑아보세요!'));
   for (const { c, n } of owned) {
@@ -859,7 +1034,7 @@ function renderColl() {
     const bpr = best ? prMax(best) : null;
     const look = e => { e.stopPropagation(); openViewer(c, null, bpr); };
     const w = h('div', { class: 'gcard' + (used >= n ? ' full' : '') }, h('div', { class: 'cnt' }, `x${n}`), c.variantName ? h('div', { class: 'varcnt' }, '★ 특별') : '', used ? h('div', { class: 'indeck' }, `덱 ${used}`) : '',
-      cardEl(c, { print: bpr }), h('div', { class: 'gname' }, c.name), h('button', { class: 'g-look', title: '자세히 보기 · 시리얼 목록', onclick: look, onpointerdown: e => e.stopPropagation() }, '🔍'));
+      starsEl(c.id), cardEl(c, { print: bpr }), h('div', { class: 'gname' }, c.name), h('button', { class: 'g-look', title: '자세히 보기 · 시리얼 목록', onclick: look, onpointerdown: e => e.stopPropagation() }, '🔍'));
     w.onclick = () => {
       if (usedCount(c.id) >= n) return toast('보유한 장수를 모두 넣었습니다', true);
       const arr = c.type === 'monster' ? deckEdit.monsters : deckEdit.magics;
@@ -899,6 +1074,55 @@ $('#dk-auto').onclick = () => {
 };
 $('#dk-clear').onclick = () => { deckEdit = { monsters: [], magics: [] }; renderColl(); };
 
+/* ================= 🎨 꾸미기 상점 ================= */
+let cosTab = 'back';
+$$('#cos-tabs button').forEach(b => b.onclick = () => { cosTab = b.dataset.k; $$('#cos-tabs button').forEach(x => x.classList.toggle('on', x === b)); renderCos(); });
+async function openCos() { show('cos'); await refreshMe(); renderCos(); }
+const ownsCos = d => d.price === 0 || ((ME.cos || {}).own || []).includes(d.id);
+function renderCos() {
+  $('.cos-coins').textContent = `💰 ${ME.coins}`;
+  const G = $('#cos-grid'); G.innerHTML = '';
+  const list = (CS.META.cosmetics || []).filter(d => d.kind === cosTab);
+  G.append(h('div', { class: 'cos-help dim small' }, { back: '카드 뒷면은 내 덱 더미·뒤집힌 함정·뽑는 카드에 보이고, 상대도 내 뒷면을 봐요.', table: '테이블 펠트는 내 쪽 판의 색이에요. 상대 쪽은 상대가 고른 색으로 보여요.', emote: '대전 중 😀 이모트 버튼으로 보낼 수 있어요.', taunt: '대전 중 상대에게 말풍선으로 날리는 도발 대사예요.' }[cosTab]));
+  for (const d of list) {
+    const own = ownsCos(d), eq = (ME.cos || {})[d.kind] === d.id;
+    let prev;
+    if (d.kind === 'back') { const cv = drawBack(d, 180, 252); prev = h('img', { class: 'cos-back', src: cv.toDataURL() }); }
+    else if (d.kind === 'table') prev = h('div', { class: 'cos-table', style: `background:radial-gradient(ellipse at 50% 35%,${d.c1},${d.c2})` }, h('i', {}), h('i', {}), h('i', {}));
+    else if (d.kind === 'emote') prev = h('div', { class: 'cos-emo' }, h('span', {}, d.icon), h('small', {}, d.name));
+    else prev = h('div', { class: 'cos-taunt' }, `“${d.name}”`);
+    G.append(h('div', { class: 'cos-item' + (eq ? ' eq' : '') + (own ? ' own' : '') }, prev, h('div', { class: 'cos-name' }, d.kind === 'emote' || d.kind === 'taunt' ? (own ? '✔ 보유' : '') : d.name),
+      own ? (['back', 'table'].includes(d.kind) ? (eq ? h('div', { class: 'cos-eq' }, '✔ 사용 중') : h('button', { class: 'teal sm', onclick: () => cosAct('equip', d) }, '장착')) : h('div', { class: 'cos-eq' }, d.price ? '보유 중' : '기본'))
+        : h('button', { class: 'gold sm', disabled: ME.coins < d.price, onclick: () => cosAct('buy', d) }, `💰 ${d.price}`)));
+  }
+}
+async function cosAct(kind, d) {
+  if (kind === 'buy' && !confirm(`[${d.name}] 을(를) ${d.price} 코인에 살까요?`)) return;
+  try { ME = (await api('/api/cos/' + kind, { body: { id: d.id } })).user; updateTop(); sfx(kind === 'buy' ? 'rare' : 'click'); toast(kind === 'buy' ? '🎨 구매 완료!' : '장착했어요'); B.setSkins && B.setSkins(ME.cos); renderCos(); } catch (e) { toast(e.message, true); }
+}
+
+/* ================= 😀 이모트 ================= */
+let emoMuted = localStorage.getItem('hc_emo_mute') === '1';
+$('#b-emote').onclick = () => {
+  const W = $('#emote-wheel'); if (!W.classList.contains('hidden')) return W.classList.add('hidden');
+  W.innerHTML = '';
+  const mine = (CS.META.cosmetics || []).filter(d => (d.kind === 'emote' || d.kind === 'taunt') && ownsCos(d));
+  W.append(h('div', { class: 'ew-emo' }, ...mine.filter(d => d.kind === 'emote').map(d => h('button', { class: 'ew-b', title: d.name, onclick: () => sendEmote(d) }, d.icon))),
+    h('div', { class: 'ew-tau' }, ...mine.filter(d => d.kind === 'taunt').map(d => h('button', { class: 'ew-t', onclick: () => sendEmote(d) }, d.name))),
+    h('label', { class: 'small dim' }, h('input', { type: 'checkbox', checked: emoMuted, onchange: e => { emoMuted = e.target.checked; localStorage.setItem('hc_emo_mute', emoMuted ? '1' : '0'); } }), ' 상대 이모트 숨기기'),
+    h('div', { class: 'small dim' }, '🎨 꾸미기 상점에서 더 많은 이모트·도발 대사를 살 수 있어요'));
+  W.classList.remove('hidden');
+};
+function sendEmote(d) { $('#emote-wheel').classList.add('hidden'); socket.emit('game:emote', { id: d.id }, r => { if (r && r.error) toast(r.error, true); }); }
+function showEmote(m) {
+  const mine = m.side === myIdx; if (!mine && emoMuted) return;
+  const d = (CS.META.cosmetics || []).find(x => x.id === m.id); if (!d) return;
+  const el = $(mine ? '#emo-me' : '#emo-op');
+  el.innerHTML = ''; el.append(d.kind === 'emote' ? h('span', { class: 'eb-i' }, d.icon) : h('span', { class: 'eb-t' }, d.name), h('small', {}, m.name));
+  el.classList.remove('hidden', 'pop'); void el.offsetWidth; el.classList.add('pop'); sfx(d.kind === 'emote' ? 'click' : 'whoosh');
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
 /* ================= 거래소 ================= */
 let mkTab = 'buy', mkQ = '', trDraft = null;
 $$('#mk-tabs button').forEach(b => b.onclick = () => { mkTab = b.dataset.t; renderMarket(); });
@@ -936,14 +1160,15 @@ async function renderMarket() {
             try { ME = (await api('/api/market/buy', { body: { id: l.id } })).user; sfx('rare'); toast('구매 완료!'); openViewer(prCard(l.pr), null, l.pr); renderMarket(); } catch (er) { toast(er.message, true); } } }, '구매')]));
     };
     draw();
-  } else if (mkTab === 'trade') renderTrades(b);
+  } else if (mkTab === 'auc') renderAuctions(b);
+  else if (mkTab === 'trade') renderTrades(b);
   else renderPlayers(b);
 }
 async function renderPlayers(b, pick) {
   let P = []; try { P = (await api('/api/players')).players; } catch (e) { toast(e.message, true); }
   const q = h('input', { placeholder: '🔎 닉네임' }), list = h('div', { class: 'pl-list' });
   const draw = () => { list.innerHTML = ''; for (const p of P.filter(p => !q.value || p.name.toLowerCase().includes(q.value.toLowerCase())))
-    list.append(h('div', { class: 'pl-row', onclick: () => openBinder(p.name) }, p.title ? h('span', { class: 'ttl' }, p.title) : '', h('b', {}, p.name), h('span', { class: 'dim small' }, ` 카드 ${p.cards}장 · ${p.wins}승`))); };
+    list.append(h('div', { class: 'pl-row', onclick: () => openBinder(p.name) }, p.title ? h('span', { class: 'ttl' }, p.title) : '', h('b', {}, p.name), h('span', { class: 'dim small' }, ` 카드 ${p.cards}장 · ${p.wins}승`), h('span', { class: 'grow' }), h('span', { class: 'pl-score' }, `💯 ${(p.score || 0).toLocaleString()}`))); };
   q.oninput = draw; draw();
   b.append(h('div', { class: 'dim small' }, '다른 플레이어의 바인더(수집첩)를 구경하고 원하는 카드로 거래를 제안할 수 있어요.'), q, list);
 }
@@ -953,8 +1178,11 @@ async function openBinder(name) {
   const g = h('div', { class: 'grid' });
   const sorted = r.prints.filter(p => CS.CARDS.has(p.c)).sort((a, b) => (b.v ? 1 : 0) - (a.v ? 1 : 0) || RANKS[CS.CARDS.get(a.c).rarity] - RANKS[CS.CARDS.get(b.c).rarity] || a.n - b.n);
   for (const p of sorted) g.append(prTile(p));
+  const sc = (r.showcase || []).filter(p => CS.CARDS.has(p.c));
+  const show = sc.length ? h('div', { class: 'showcase' }, h('div', { class: 'sc-t px' }, '🏆 쇼케이스'), h('div', { class: 'sc-row' }, ...sc.map(p => prTile(p)))) : '';
   b.append(h('div', { class: 'row wrap' }, h('button', { class: 'ghost sm', onclick: () => renderMarket() }, '← 목록'), h('h3', { style: 'margin:0' }, `📒 ${r.title ? '[' + r.title + '] ' : ''}${r.name}의 바인더`), h('span', { class: 'dim' }, `${r.prints.length}장 · ${r.wins}승 ${r.losses}패`),
-    h('span', { class: 'grow' }), h('button', { class: 'gold', onclick: () => tradeComposer(r) }, '🤝 이 사람과 거래 제안')), g);
+    h('span', { class: 'pl-score' }, `💯 컬렉션 ${(r.score || 0).toLocaleString()}점`),
+    h('span', { class: 'grow' }), h('button', { class: 'gold', onclick: () => tradeComposer(r) }, '🤝 이 사람과 거래 제안')), show, g);
 }
 function tradeComposer(other) {
   const give = new Set(), want = new Set();
@@ -1094,13 +1322,13 @@ const holoDefault = (i) => ({ on: false, pattern: i ? 'sparkle' : 'rainbow', pal
 function blankEd(type = 'monster') {
   return { id: null, type, name: '', rarity: 'N', emoji: '🐲', bg: '#3a4a6a', desc: '', image: '', imageData: null, removeImage: false,
     hp: 6, atk: 2, traits: [], ability: null, effect: type === 'trap' ? { kind: 'counter', value: 3 } : { kind: 'damage', value: 2 }, trigger: { kind: 'on_attacked' }, holo: [holoDefault(0), holoDefault(1)],
-    limited: false, maxCopies: 0, code: '', packIds: [], starter: false, issued: 0, fx: '', frame: '', set: '', variants: [], pvVar: -1 };
+    limited: false, maxCopies: 0, code: '', packIds: [], starter: false, issued: 0, fx: '', frame: '', frameCustom: null, set: '', variants: [], pvVar: -1 };
 }
 const blankVar = () => ({ id: null, name: '특별 일러스트', image: '', imageData: null, weight: 5, max: 0, fx: 'sparkle', frame: 'gold', bg: '', holo: [{ ...holoDefault(0), on: true }], serials: 0 });
 function edFromCard(c) {
   const e = blankEd(c.type);
   Object.assign(e, { id: c.id, name: c.name, rarity: c.rarity, emoji: c.emoji, bg: c.bg, desc: c.desc || '', image: c.image || '',
-    limited: !!c.limited, maxCopies: c.maxCopies || 0, code: c.code || '', issued: c.issued || 0, fx: c.fx || '', frame: c.frame || '', set: c.set || '',
+    limited: !!c.limited, maxCopies: c.maxCopies || 0, code: c.code || '', issued: c.issued || 0, fx: c.fx || '', frame: c.frame || '', frameCustom: c.frameCustom || null, set: c.set || '',
     variants: (c.variants || []).map(v => ({ ...v, imageData: null, holo: [0].map(i => v.holo && v.holo[i] ? { on: true, ...v.holo[i], customData: null } : { ...holoDefault(0), on: false }) })) });
   if (c.type === 'monster') { e.hp = c.hp; e.atk = c.atk; e.traits = c.traits.map(t => ({ ...t })); e.ability = c.ability ? { ...c.ability } : null; }
   else { e.effect = { ...c.effect }; if (c.trigger) e.trigger = { ...c.trigger }; }
@@ -1110,17 +1338,18 @@ function edFromCard(c) {
   return e;
 }
 let pvN = 0, ADM_STARTER = [], ADM_CARDS = [];
+const DEF_FRAME = () => ({ c1: '#d8a02a', c2: '#3a2000', c3: '#fff0c0', gem: '#ffd75e', pattern: 'vine', shine: 0.6, glow: false });
 function edToCard(e, preview) {
   const c = { id: preview ? '__pv' : e.id, v: preview ? ++pvN : 0, type: e.type, name: e.name || '이름 없는 카드', rarity: e.rarity, emoji: e.emoji, bg: e.bg, desc: e.desc,
     image: preview ? (e.imageData || (e.removeImage ? '' : e.image)) : e.image,
     limited: e.limited, maxCopies: +e.maxCopies || 0, code: e.code, issued: e.issued,
     holo: e.holo.filter(l => l.on).map(l => ({ pattern: l.pattern, palette: l.palette, intensity: +l.intensity, area: l.area, custom: preview ? (l.customData || l.custom) : l.custom })),
-    fx: e.fx, frame: e.frame, set: e.set,
+    fx: e.fx, frame: e.frame, frameCustom: e.frame === 'custom' ? (e.frameCustom || DEF_FRAME()) : null, set: e.set,
     variants: e.variants.map(v => ({ id: v.id, name: v.name, weight: +v.weight, max: +v.max, fx: v.fx, frame: v.frame, bg: v.bg,
       image: preview ? (v.imageData || v.image) : v.image, imageData: preview ? undefined : v.imageData,
       holo: v.holo.filter(l => l.on).map(l => ({ pattern: l.pattern, palette: l.palette, intensity: +l.intensity, area: l.area, custom: preview ? (l.customData || l.custom) : l.custom })),
       holoData: preview ? undefined : v.holo.filter(l => l.on).map(l => l.customData || null), serials: v.serials || 0 })) };
-  if (e.type === 'monster') { c.hp = +e.hp; c.atk = +e.atk; c.traits = e.traits.map(t => ({ kind: t.kind, value: +t.value })); c.ability = e.ability ? { ...e.ability, value: +e.ability.value } : null; }
+  if (e.type === 'monster') { c.hp = +e.hp; c.atk = +e.atk; c.traits = e.traits.map(t => (t.value2 != null ? { kind: t.kind, value: +t.value, value2: +t.value2 } : { kind: t.kind, value: +t.value })); c.ability = e.ability ? { ...e.ability, value: +e.ability.value } : null; }
   else { c.effect = { kind: e.effect.kind, value: +e.effect.value }; if (e.type === 'trap') c.trigger = { kind: e.trigger.kind }; }
   return c;
 }
@@ -1160,7 +1389,7 @@ function effectPicker(dict, val, on, allowNone) {
     const items = Object.entries(dict).filter(([k, d]) => !q.value || (d.label + d.desc).includes(q.value.trim()));
     if (allowNone) list.append(h('div', { class: 'efp-it' + (!val ? ' on' : ''), onclick: () => on('') }, h('span', { class: 'efp-i' }, '∅'), h('div', {}, h('b', {}, '없음'))));
     for (const [k, d] of items) list.append(h('div', { class: 'efp-it' + (k === val ? ' on' : ''), onclick: () => on(k) },
-      h('span', { class: 'efp-i' }, d.icon || '•'), h('div', {}, h('b', {}, d.label, d.target ? h('small', { class: 'efp-t' }, { enemy: '적 지정', ally: '아군 지정', none: '대상 없음' }[d.target]) : ''), h('div', { class: 'small dim' }, d.desc.replace(/\{v\}/g, 'N')))));
+      h('span', { class: 'efp-i' }, d.icon || '•'), h('div', {}, h('b', {}, d.label, d.target ? h('small', { class: 'efp-t' }, { enemy: '적 지정', ally: '아군 지정', none: '대상 없음' }[d.target]) : ''), h('div', { class: 'small dim' }, d.desc.replace(/\{v\}/g, 'N').replace(/\{vh\}/g, 'N/2').replace(/\{v2\}/g, 'M').replace(/\{v4\}/g, 'N/4')))));
   };
   q.oninput = draw; draw();
   wrap.append(q, list); return wrap;
@@ -1188,8 +1417,20 @@ function renderEditor() {
     fld('배경색', h('input', { type: 'color', value: ed.bg, oninput: e => { ed.bg = e.target.value; up(); } }))));
   s1.append(h('div', { class: 'fgrid' },
     fld('시리즈 / 세트 이름 (카드 하단 표기)', h('input', { value: ed.set, maxlength: 30, placeholder: '예: HC1 · 해피 스타트', oninput: e => { ed.set = e.target.value; up(); } })),
-    fld('🖼 특별 프레임', sel_(Object.entries(FRAME_NAMES), ed.frame, v => { ed.frame = v; up(); })),
+    fld('🖼 특별 프레임', sel_(Object.entries(FRAME_NAMES), ed.frame, v => { ed.frame = v; if (v === 'custom' && !ed.frameCustom) ed.frameCustom = DEF_FRAME(); renderEditor(); })),
     fld('✨ 카드 이펙트 (필드·컬렉션에서 움직임)', sel_(Object.entries(FX_NAMES), ed.fx, v => { ed.fx = v; up(); }))));
+  if (ed.frame === 'custom') {
+    const F = ed.frameCustom = ed.frameCustom || DEF_FRAME();
+    const col = (k, l) => fld(l, h('input', { type: 'color', value: F[k] || '#ffffff', oninput: e => { F[k] = e.target.value; up(); } }));
+    const PRE = [['황금', ['#d8a02a', '#3a2000', '#fff0c0']], ['로즈골드', ['#e8a090', '#4a1a15', '#fff0ea']], ['민트', ['#4ae0b0', '#043a2a', '#e0fff4']], ['라벤더', ['#a88aff', '#20104a', '#f0e8ff']],
+      ['블랙골드', ['#1a1a1a', '#000000', '#e8c060']], ['체리', ['#ff3a5a', '#3a0010', '#ffd0da']], ['딥씨', ['#1a6aaa', '#020a1a', '#a0e0ff']], ['라임', ['#a8e020', '#203a00', '#f8ffd0']]];
+    s1.append(h('div', { class: 'frame-ed' }, h('b', {}, '🎨 맞춤 프레임 만들기'),
+      h('div', { class: 'row wrap fp-pre' }, ...PRE.map(([n, [a, b, c]]) => h('button', { class: 'ghost xs', style: `background:linear-gradient(120deg,${b},${a},${c},${a})`, onclick: () => { Object.assign(F, { c1: a, c2: b, c3: c }); renderEditor(); } }, n))),
+      h('div', { class: 'fgrid' }, col('c1', '메인 금속색'), col('c2', '어두운 색 (그림자)'), col('c3', '하이라이트 색'), col('gem', '보석·테두리 강조색'),
+        fld('각인 무늬', sel_(Object.entries(ENGRAVE_NAMES), F.pattern || 'lines', v => { F.pattern = v; up(); })),
+        fld(`금속 광택 ${Math.round((F.shine ?? 0.6) * 100)}%`, h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: F.shine ?? 0.6, oninput: e => { F.shine = +e.target.value; up(); } })),
+        h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: !!F.glow, onchange: e => { F.glow = e.target.checked; up(); } }), '✨ 안쪽 테두리 빛나게'))));
+  }
   s1.append(fld('설명 (플레이버 텍스트)', h('textarea', { rows: 2, maxlength: 140, oninput: e => { ed.desc = e.target.value; up(); } }, ed.desc)));
   form.append(s1);
 
@@ -1230,8 +1471,10 @@ function renderEditor() {
     s3.append(h('div', { class: 'sub-t' }, `◆ 특성 (상시 발동) — ${ed.traits.length}/5`));
     ed.traits.forEach((t, i) => {
       const d = M.traits[t.kind];
-      s3.append(h('div', { class: 'trait-chip' }, h('span', { class: 'efp-i' }, d.icon), h('b', {}, d.label), h('span', { class: 'small dim grow' }, d.desc.replace(/\{v\}/g, d.novalue ? '' : t.value)),
+      if (d.v2label && t.value2 == null) t.value2 = d.v2def;
+      s3.append(h('div', { class: 'trait-chip' }, h('span', { class: 'efp-i' }, d.icon), h('b', {}, d.label), h('span', { class: 'small dim grow' }, d.desc.replace(/\{v\}/g, d.novalue ? '' : t.value).replace(/\{v2\}/g, t.value2)),
         d.novalue ? '' : num(t.value, v => { t.value = v; up(); renderPreview(); }),
+        d.v2label ? h('span', { class: 'small dim' }, d.v2label) : '', d.v2label ? num(t.value2, v => { t.value2 = v; up(); renderPreview(); }) : '',
         h('button', { class: 'ghost sm', onclick: () => { ed.traits.splice(i, 1); renderEditor(); } }, '✕')));
     });
     if (ed.traits.length < 5) {
@@ -1242,7 +1485,10 @@ function renderEditor() {
     s3.append(h('div', { class: 'sub-t' }, `✦ 특수능력 (자기 턴 1회, 공격 취급) — ${Object.keys(M.abilities).length}종`));
     if (ed.ability) s3.append(h('div', { class: 'fgrid' },
       fld('능력 이름', h('input', { value: ed.ability.name, maxlength: 16, oninput: e => { ed.ability.name = e.target.value; up(); } })),
-      fld('수치 N', num(ed.ability.value, v => { ed.ability.value = v; up(); }))));
+      fld('수치 N', num(ed.ability.value, v => { ed.ability.value = v; up(); })),
+      M.abilities[ed.ability.kind].v2label ? fld(M.abilities[ed.ability.kind].v2label, num(ed.ability.value2 != null ? ed.ability.value2 : M.abilities[ed.ability.kind].v2def, v => { ed.ability.value2 = v; up(); })) : '',
+      fld('한 판 사용 횟수 (0 = 매 턴 가능)', num(ed.ability.uses || 0, v => { ed.ability.uses = v; up(); }, 0)),
+      M.abilities[ed.ability.kind].target === 'enemy' && !M.abilities[ed.ability.kind].free ? h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: !!ed.ability.free, onchange: e => { ed.ability.free = e.target.checked; up(); } }), '🎯 도발·은신 무시하고 지정') : ''));
     s3.append(effectPicker(M.abilities, ed.ability ? ed.ability.kind : '', k => {
       ed.ability = k ? { kind: k, name: (ed.ability && ed.ability.name && ed.ability.kind === k) ? ed.ability.name : M.abilities[k].label, value: (ed.ability && ed.ability.value) || 2 } : null; renderEditor();
     }, true));

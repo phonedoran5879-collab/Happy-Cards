@@ -20,6 +20,9 @@ const storage = createStorage({ dataDir: DATA_DIR, mongoUri: process.env.MONGODB
 const RULES = { PITY: 40, MARKET_FEE: 0.05, MAX_LISTINGS: 30,
   WIN_SCORE: 5, DRAW: 5, FIELD_M: 3, FIELD_G: 2,
   DECK_MIN: 5, DECK_MAX: 30, START_COINS: 500,
+  // 🤖 AI 대전 보상 (사람끼리보다 적게) · 하루 상한 넘으면 20%만
+  AI: { easy: { win: 60, lose: 10, label: '쉬움' }, normal: { win: 110, lose: 20, label: '보통' }, hard: { win: 180, lose: 30, label: '어려움' } },
+  AI_POINT_BONUS: 10, AI_DAILY_CAP: 2500,
   WIN_REWARD: 400, LOSE_REWARD: 80, DRAW_REWARD: 200, POINT_BONUS: 30, PERFECT_BONUS: 300, STREAK_BONUS: 60, STREAK_MAX: 10, TOURNEY_WIN_BONUS: 300, TURN_LIMIT: 60, RECONNECT_SEC: 120,
 };
 
@@ -56,6 +59,17 @@ const META = {
     purity:    { label: '정화체', icon: '✨', desc: '독·화상·빙결·봉인에 걸리지 않음', novalue: true },
     vengeance: { label: '복수', icon: '💀', desc: '쓰러질 때 모든 적에게 {v} 데미지' },
     deathgift: { label: '유언', icon: '📜', desc: '쓰러지면 내 덱에서 {v}장을 예비 카드로 뽑음' },
+    costly_evade: { label: '대가의 회피', icon: '🌫️', unit: '%', v2label: '회피할 때마다 공격력 -', v2def: 1, desc: '{v}% 확률로 몬스터의 공격·능력을 회피, 회피할 때마다 공격력 -{v2}' },
+    frenzy:    { label: '주화입마', icon: '😵', v2label: '발동 체력 (이하)', v2def: 3, desc: '체력이 {v2} 이하가 되면 공격력 +{v}' },
+    mock:      { label: '조롱', icon: '🤪', desc: '이 몬스터가 있으면 상대의 도발을 무시하고 아무 적이나 공격·지정할 수 있음', novalue: true },
+    adjblast:  { label: '폭발 공격', icon: '🧨', desc: '일반 공격 시 대상의 양옆 적에게도 {v} 폭발 데미지' },
+    rebirth:   { label: '반쪽 부활', icon: '♻️', desc: '상대 몬스터의 공격으로 쓰러지면 최대 체력·공격력이 절반이 되어 1번 되살아남 (능력 확률도 절반)', novalue: true },
+    last_guard:{ label: '최후의 방어', icon: '🔰', unit: '%', v2label: '발동 체력 (이하)', v2def: 2, desc: '체력이 {v2} 이하일 때 상대의 공격·능력을 {v}% 확률로 무효' },
+    bully:     { label: '약자 착취', icon: '🍚', desc: '자신보다 공격력이 낮은 적을 공격하면 그 적의 체력 {v}를 빼앗음' },
+    vanguard:  { label: '선봉 방패', icon: '🪖', desc: '처음 받는 데미지 1번을 완전히 무효 (독·화상 제외)', novalue: true },
+    scavenger: { label: '청소부', icon: '🦴', desc: '어느 쪽이든 몬스터가 쓰러질 때마다 공격력 +{v} (최대 3번)' },
+    wither:    { label: '쇠약의 손길', icon: '🥀', desc: '공격한 대상의 공격력 -{v}' },
+    shieldbreak:{ label: '방패 파괴', icon: '🔨', desc: '공격·능력이 대상의 보호막을 먼저 모두 부숨', novalue: true },
     manaflow:  { label: '마력 공명', icon: '🌀', desc: '이 몬스터가 있으면 매 턴 마법 카드를 1번 더 쓸 수 있음', novalue: true },
   },
   abilities: {
@@ -76,7 +90,7 @@ const META = {
     inferno:      { label: '업화', icon: '🔥', target: 'none', desc: '모든 적에게 화상 {v} (2턴)' },
     weaken:       { label: '위압', icon: '👹', target: 'none', desc: '모든 적 공격력 -{v}' },
     quake:        { label: '지진', icon: '🌋', target: 'none', desc: '자신을 뺀 모든 몬스터(아군 포함)에게 {v} 데미지' },
-    selfdestruct: { label: '자폭', icon: '💣', target: 'none', desc: '모든 적에게 {v} 데미지 후 자신은 사망 (상대 +1점)' },
+    selfdestruct: { label: '자폭', icon: '💣', target: 'none', desc: '모든 적에게 {v} 데미지, 다른 아군 모두에게도 {vh} 데미지(절반) 후 자신은 사망 (상대 +1점)' },
     spellbreak:   { label: '마법 파쇄', icon: '🔨', target: 'none', desc: '상대 필드 마법 카드 {v}장 파괴' },
     heal:         { label: '치유', icon: '💖', target: 'ally', desc: '아군 하나 체력 {v} 회복' },
     shield:       { label: '수호', icon: '🛡️', target: 'ally', desc: '아군 하나에게 보호막 {v}' },
@@ -88,6 +102,18 @@ const META = {
     provoke:      { label: '도발의 외침', icon: '📣', target: 'none', desc: '자신에게 도발 + 보호막 {v}' },
     vanish:       { label: '그림자 숨기', icon: '🌑', target: 'none', desc: '자신이 은신 + 체력 {v} 회복' },
     awaken:       { label: '각성', icon: '🌟', target: 'none', desc: '자신의 최대 체력 +{v}, 체력 {v} 회복' },
+    jumpscare:    { label: '깜짝 놀래키기', icon: '😱', target: 'enemy', free: true, desc: '적 하나를 놀람 상태로 만들고 {v} 데미지 (도발·은신 무시). 놀란 몬스터는 다음 행동이 50% 확률로 실패' },
+    kamikaze:     { label: '돌진 자폭', icon: '🚂', target: 'enemy', desc: '적 하나에게 돌진해 {v} 데미지를 주고 자신은 사망 (상대 +1점)' },
+    cling:        { label: '들러붙기', icon: '🍋', target: 'enemy', desc: '적 하나에게 들러붙어 3턴 동안 그 몬스터의 턴마다 {v} 데미지 (회피 무시)' },
+    last_stand:   { label: '최후의 일격', icon: '🍾', target: 'enemy', v2label: '아군 회복량', v2def: 2, desc: '적 하나에게 {v} 데미지, 다른 아군 모두 체력 {v2} 회복 후 자신은 사망' },
+    sigma:        { label: '시그마의 선택', icon: '🗿', target: 'enemy', v2label: '아군 회복량', v2def: 3, choice: true, desc: '둘 중 선택 — A: 적 하나에게 {v} 데미지 후 자신 사망 / B: 적 하나에게 {v4} 데미지 + 체력이 가장 적은 아군 {v2} 회복' },
+    chain:        { label: '연쇄 번개', icon: '⚡', target: 'enemy', desc: '적 하나에게 {v} 데미지, 번개가 튀어 다른 적들에게 1씩 줄어든 데미지' },
+    lifeswap:     { label: '생명 교환', icon: '🔄', target: 'enemy', desc: '자신과 적 하나의 체력을 맞바꾸고(각자 최대 체력까지) 보호막 {v} (한 판에 1번)' },
+    hook:         { label: '갈고리', icon: '🪝', target: 'enemy', free: true, desc: '도발·은신 무시! 적 하나의 은신·보호막을 벗기고 {v} 데미지' },
+    rally:        { label: '긴급 소집', icon: '📯', target: 'none', desc: '예비 몬스터 1장을 빈 자리에 바로 불러내고 보호막 {v} (턴은 넘어감)' },
+    gamble:       { label: '운명의 동전', icon: '🪙', target: 'enemy', desc: '50%: 적 하나에게 {v}의 2배 데미지 / 50%: 자신이 {v} 데미지' },
+    mirror:       { label: '거울 방패', icon: '🪞', target: 'none', desc: '다음에 받는 공격·능력 1번을 상대에게 그대로 반사 + 보호막 {v}' },
+    overload:     { label: '과부하', icon: '🔋', target: 'none', desc: '모든 적에게 {v} 데미지, 대신 자신은 다음 턴 과열(행동 불가)' },
     necro:        { label: '강령술', icon: '⚱️', target: 'none', desc: '내 묘지의 무작위 몬스터 {v}장을 예비 카드로' },
   },
   magics: {
@@ -118,10 +144,20 @@ const META = {
     draw:          { label: '추가 뽑기', icon: '🃏', target: 'none', desc: '덱에서 {v}장을 예비 카드로' },
     double_magic:  { label: '마력 증폭', icon: '🔮', target: 'none', desc: '이번 턴 마법 카드를 {v}번 더 쓸 수 있음' },
     destroy_magic: { label: '마법 파괴', icon: '🌀', target: 'none', desc: '상대 필드 마법 카드 {v}장을 무작위로 파괴' },
+    heal_lowest:   { label: '응급 처치', icon: '🩹', target: 'none', desc: '체력이 가장 적은 아군 체력 {v} 회복' },
+    draw_both:     { label: '복제술', icon: '🪞', target: 'none', desc: '몬스터 덱과 마법 덱에서 각각 {v}장을 예비 카드로' },
+    empower:       { label: '교장의 명령', icon: '📢', target: 'ally', desc: '아군 하나의 공격력 +{v} (다음 내 턴 끝까지). 단, 이번 턴엔 그 몬스터가 행동할 수 없음' },
+    cling:         { label: '들러붙기', icon: '🍋', target: 'enemy', desc: '적 하나에게 들러붙어 3턴 동안 그 몬스터의 턴마다 {v} 데미지 (회피 무시)' },
+    swap_in:       { label: '밑장빼기', icon: '🃏', target: 'ally', pick: true, desc: '내 필드 몬스터 하나를 예비 몬스터와 맞바꿈 (들어온 카드 체력 -{v}, 나간 카드는 예비로)' },
     steal_magic:   { label: '마법 강탈', icon: '🫴', target: 'none', desc: '상대 필드 마법 카드 {v}장을 빼앗아 내 예비 카드로' },
+    chain:         { label: '연쇄 낙뢰', icon: '⚡', target: 'enemy', desc: '적 하나에게 {v} 데미지, 다른 적들에게 1씩 줄어든 데미지' },
+    reflect:       { label: '반사의 거울', icon: '🪞', target: 'ally', desc: '아군 하나가 다음에 받는 공격·능력 1번을 반사 + 보호막 {v}' },
+    bounty:        { label: '현상수배', icon: '💰', target: 'enemy', desc: '적 하나에 현상금! 그 적을 쓰러뜨리면 내 덱에서 {v}장을 예비 카드로' },
+    gamble:        { label: '운명의 동전', icon: '🪙', target: 'enemy', desc: '50%: 적 하나에게 {v}의 2배 데미지 / 50%: 내 무작위 몬스터가 {v} 데미지' },
   },
   cardFx: ['', 'sparkle', 'flame', 'frost', 'thunder', 'sakura', 'void', 'gold', 'rainbow'],
-  frames: ['', 'gold', 'silver', 'obsidian', 'neon', 'crystal', 'rainbow', 'sakura', 'royal'],
+  frames: ['', 'gold', 'silver', 'obsidian', 'neon', 'crystal', 'rainbow', 'sakura', 'royal', 'ruby', 'sapphire', 'jade', 'bronze', 'carbon', 'prism', 'ink', 'frost', 'inferno', 'starlight', 'circuit', 'custom'],
+  engraves: ['lines', 'hex', 'dots', 'waves', 'circuit', 'scale', 'shards', 'carbon', 'vine', 'stars', 'petal', 'none'],
   achievements: [
     { id: 'pull10', icon: '📦', label: '첫 개봉', desc: '카드 10장 뽑기', stat: 'pulls', goal: 10, coins: 100 },
     { id: 'pull100', icon: '🎁', label: '개봉 중독', desc: '카드 100장 뽑기', stat: 'pulls', goal: 100, coins: 400, title: '개봉 중독자' },
@@ -142,8 +178,64 @@ const META = {
     { id: 'sale10', icon: '🏪', label: '장사의 신', desc: '거래소에서 10장 판매', stat: 'sales', goal: 10, coins: 800, title: '장사의 신' },
     { id: 'tour1', icon: '🏆', label: '토너먼트 챔피언', desc: '토너먼트 우승', stat: 'tourWins', goal: 1, coins: 2000, title: '챔피언' },
     { id: 'daily7', icon: '📅', label: '개근상', desc: '7일 연속 출석', stat: 'streakMax', goal: 7, coins: 700, title: '개근왕' },
+    { id: 'mast1', icon: '⭐', label: '단짝 카드', desc: '카드 1장 숙련도 ★5 달성', stat: 'mastery5', goal: 1, coins: 600, title: '단짝' },
+    { id: 'mast10', icon: '🌟', label: '카드 장인', desc: '카드 10장 숙련도 ★5 달성', stat: 'mastery5', goal: 10, coins: 2500, title: '카드 장인' },
+    { id: 'score1k', icon: '💯', label: '컬렉션 1000점', desc: '컬렉션 점수 1000점', stat: 'score', goal: 1000, coins: 800, title: '수집의 달인' },
+    { id: 'score5k', icon: '🏅', label: '컬렉션 5000점', desc: '컬렉션 점수 5000점', stat: 'score', goal: 5000, coins: 3000, title: '살아있는 박물관' },
+    { id: 'auc1', icon: '🔨', label: '낙찰!', desc: '경매에서 1번 낙찰받기', stat: 'aucWins', goal: 1, coins: 300 },
+    { id: 'auc10', icon: '🏛️', label: '경매왕', desc: '경매에서 10번 낙찰', stat: 'aucWins', goal: 10, coins: 1500, title: '경매왕' },
+    { id: 'team5', icon: '👥', label: '환상의 짝꿍', desc: '2:2 팀전 5승', stat: 'teamWins', goal: 5, coins: 900, title: '환상의 짝꿍' },
+    { id: 'ai10', icon: '🤖', label: '기계 사냥꾼', desc: 'AI 대전 10승', stat: 'aiWins', goal: 10, coins: 500, title: '기계 사냥꾼' },
+    { id: 'aihard', icon: '🦾', label: '인간 승리', desc: 'AI(어려움) 5승', stat: 'aiHard', goal: 5, coins: 1500, title: '인간 승리' },
+    { id: 'cos5', icon: '🎨', label: '멋쟁이', desc: '꾸미기 아이템 5개 보유', stat: 'cos', goal: 5, coins: 400, title: '멋쟁이' },
     { id: 'pack1', icon: '✅', label: '팩 마스터', desc: '카드팩 하나의 모든 카드 수집', stat: 'packsDone', goal: 1, coins: 1000, title: '팩 마스터' },
   ],
+  // 🎨 꾸미기 상점 (카드 뒷면 · 테이블 · 이모트 · 도발 대사)
+  cosmetics: [
+    { id: 'back_classic', kind: 'back', name: '클래식', price: 0, c1: '#6a1f1f', c2: '#2a0a0a', c3: '#e8c070', motif: 'classic' },
+    { id: 'back_royal', kind: 'back', name: '로열 블루', price: 400, c1: '#1f3a8a', c2: '#0a1030', c3: '#f0d080', motif: 'crest' },
+    { id: 'back_galaxy', kind: 'back', name: '은하수', price: 600, c1: '#3a1a6a', c2: '#05051a', c3: '#b8a0ff', motif: 'galaxy' },
+    { id: 'back_sakura', kind: 'back', name: '벚꽃', price: 500, c1: '#d86a9a', c2: '#5a1a3a', c3: '#ffe0ee', motif: 'sakura' },
+    { id: 'back_neon', kind: 'back', name: '네온 사이버', price: 700, c1: '#0a2a3a', c2: '#02060a', c3: '#30f0ff', motif: 'neon' },
+    { id: 'back_lava', kind: 'back', name: '용암', price: 800, c1: '#a02a0a', c2: '#200500', c3: '#ffb040', motif: 'lava' },
+    { id: 'back_ice', kind: 'back', name: '빙하', price: 600, c1: '#6ac0e0', c2: '#0a2a4a', c3: '#ffffff', motif: 'ice' },
+    { id: 'back_dragon', kind: 'back', name: '용의 문장', price: 1200, c1: '#1a4a2a', c2: '#020a05', c3: '#ffd060', motif: 'dragon' },
+    { id: 'back_gold', kind: 'back', name: '순금', price: 1500, c1: '#c8901a', c2: '#3a2000', c3: '#fff0b0', motif: 'gold' },
+    { id: 'back_youja', kind: 'back', name: '🍋 유자', price: 900, c1: '#e8c020', c2: '#5a4000', c3: '#fffbe0', motif: 'youja' },
+    { id: 'table_emerald', kind: 'table', name: '에메랄드 펠트', price: 0, c1: '#0e4a3e', c2: '#06261f' },
+    { id: 'table_crimson', kind: 'table', name: '크림슨 벨벳', price: 400, c1: '#6a0e1a', c2: '#2a050a' },
+    { id: 'table_royal', kind: 'table', name: '로열 블루', price: 400, c1: '#12306a', c2: '#060f2a' },
+    { id: 'table_violet', kind: 'table', name: '바이올렛', price: 500, c1: '#3e1a6a', c2: '#160828' },
+    { id: 'table_midnight', kind: 'table', name: '미드나잇', price: 500, c1: '#14161e', c2: '#05060a' },
+    { id: 'table_amber', kind: 'table', name: '앰버 가죽', price: 700, c1: '#7a4a14', c2: '#2a1606' },
+    { id: 'table_ocean', kind: 'table', name: '심해', price: 700, c1: '#0a4a6a', c2: '#021a2a' },
+    { id: 'table_sakura', kind: 'table', name: '벚꽃 비단', price: 900, c1: '#8a3a5a', c2: '#2a0a1a' },
+    { id: 'emo_hi', kind: 'emote', name: '안녕!', icon: '👋', price: 0 },
+    { id: 'emo_gg', kind: 'emote', name: '좋은 게임!', icon: '🤝', price: 0 },
+    { id: 'emo_wow', kind: 'emote', name: '와우!', icon: '😮', price: 0 },
+    { id: 'emo_think', kind: 'emote', name: '음…', icon: '🤔', price: 0 },
+    { id: 'emo_lol', kind: 'emote', name: 'ㅋㅋㅋ', icon: '🤣', price: 200 },
+    { id: 'emo_cry', kind: 'emote', name: '흑흑', icon: '😭', price: 200 },
+    { id: 'emo_angry', kind: 'emote', name: '부들부들', icon: '😡', price: 200 },
+    { id: 'emo_cool', kind: 'emote', name: '여유~', icon: '😎', price: 300 },
+    { id: 'emo_heart', kind: 'emote', name: '하트', icon: '💖', price: 300 },
+    { id: 'emo_fire', kind: 'emote', name: '불타오른다', icon: '🔥', price: 300 },
+    { id: 'emo_clown', kind: 'emote', name: '광대', icon: '🤡', price: 400 },
+    { id: 'emo_crown', kind: 'emote', name: '왕의 귀환', icon: '👑', price: 600 },
+    { id: 'emo_youja', kind: 'emote', name: '유자!', icon: '🍋', price: 500 },
+    { id: 'tau_go', kind: 'taunt', name: '내 턴이다!', icon: '💬', price: 0 },
+    { id: 'tau_best', kind: 'taunt', name: '그게 최선이야?', icon: '💬', price: 0 },
+    { id: 'tau_wait', kind: 'taunt', name: '이 카드를 기다렸지.', icon: '💬', price: 300 },
+    { id: 'tau_luck', kind: 'taunt', name: '운이 좋았을 뿐이야.', icon: '💬', price: 300 },
+    { id: 'tau_come', kind: 'taunt', name: '덤벼라!', icon: '💬', price: 300 },
+    { id: 'tau_over', kind: 'taunt', name: '벌써 끝이야?', icon: '💬', price: 400 },
+    { id: 'tau_calc', kind: 'taunt', name: '모든 게 계산대로다…', icon: '💬', price: 400 },
+    { id: 'tau_youja', kind: 'taunt', name: '유자의 힘을 보여주마!', icon: '💬', price: 500 },
+    { id: 'tau_sorry', kind: 'taunt', name: '미안, 너무 셌나?', icon: '💬', price: 500 },
+    { id: 'tau_trap', kind: 'taunt', name: '함정 카드 발동!… 일 수도?', icon: '💬', price: 600 },
+  ],
+  // 카드 숙련도: 대전에 나온 횟수(이기면 2배)로 별이 오름
+  mastery: [3, 8, 15, 25, 40],
   // 함정 카드: 언제 발동하나
   triggers: {
     on_attacked:  { label: '공격받을 때',        icon: '⚔️', desc: '상대 몬스터가 내 몬스터를 공격할 때' },
@@ -153,6 +245,7 @@ const META = {
     on_ally_death:{ label: '아군 사망 시',        icon: '💀', desc: '내 몬스터가 쓰러졌을 때' },
     on_low_hp:    { label: '위기 시',            icon: '🩸', desc: '내 몬스터 체력이 절반 이하로 떨어졌을 때' },
     on_enemy_turn:{ label: '상대 턴 시작 시',      icon: '⏳', desc: '상대 턴이 시작될 때' },
+    on_enemy_revive: { label: '상대 부활 시', icon: '⚱️', desc: '상대 몬스터가 부활하려 할 때' },
     on_desperate: { label: '패배 직전',          icon: '🔥', desc: '상대가 승리까지 1점 남았을 때' },
   },
   // 함정 전용 효과 (그 밖에 마법 효과 전부 사용 가능 — 대상은 자동 지정)
@@ -163,16 +256,20 @@ const META = {
     counter:        { label: '되받아치기',    icon: '🪞', target: 'none', desc: '원인이 된 상대 몬스터에게 {v} 데미지' },
     freeze_source:  { label: '얼음 덫',       icon: '🧊', target: 'none', desc: '원인이 된 상대 몬스터에게 {v} 데미지 + 빙결' },
     destroy_source: { label: '파멸의 덫',     icon: '⚰️', target: 'none', desc: '원인이 된 상대 몬스터가 체력 {v} 이하면 파괴 (부활 불가)' },
+    block_revive:   { label: '부활 봉쇄',     icon: '⛓️', target: 'none', desc: '상대의 부활을 1번 막음 ("상대 부활 시"와 함께)' },
     curse_source:   { label: '약화의 덫',     icon: '🕸️', target: 'none', desc: '원인이 된 상대 몬스터 공격력 -{v}, 봉인 1턴' },
   },
   statuses: {
     poison: { icon: '☠️', label: '독' }, burn: { icon: '🔥', label: '화상' }, stun: { icon: '❄️', label: '빙결' },
     silence: { icon: '🔇', label: '봉인' }, vuln: { icon: '🎯', label: '표식' }, taunt: { icon: '📣', label: '도발' }, stealth: { icon: '👁️', label: '은신' },
+    fear: { icon: '😱', label: '놀람' }, cling: { icon: '🍋', label: '들러붙음' }, emp: { icon: '📢', label: '강화' }, tired: { icon: '💤', label: '행동 불가' },
+    reflect: { icon: '🪞', label: '반사' }, bounty: { icon: '💰', label: '현상금' },
   },
   rarities: ['N', 'R', 'SR', 'UR', 'LR'],
   patterns: ['rainbow', 'galaxy', 'sparkle', 'lines', 'vlines', 'cracked', 'sunburst', 'waves', 'checker', 'pixel',
-    'hex', 'stars', 'hearts', 'rings', 'scales', 'diamonds', 'confetti', 'aurora', 'zigzag', 'dots', 'custom'],
-  palettes: ['rainbow', 'gold', 'silver', 'aurora', 'fire', 'ice', 'pink', 'emerald'],
+    'hex', 'stars', 'hearts', 'rings', 'scales', 'diamonds', 'confetti', 'aurora', 'zigzag', 'dots',
+    'lattice', 'petals', 'lightning', 'circuit', 'feathers', 'swirl', 'shards', 'bubbles', 'nova', 'weave', 'custom'],
+  palettes: ['rainbow', 'gold', 'silver', 'aurora', 'fire', 'ice', 'pink', 'emerald', 'sunset', 'ocean', 'toxic', 'royal', 'candy', 'prism', 'blood', 'mono'],
   areas: ['all', 'art', 'frame'],
   rules: RULES,
 };
@@ -219,6 +316,11 @@ async function sanitizeVariants(list, old) {
   }
   return out;
 }
+function sanitizeFrame(f) {
+  if (!f || typeof f !== 'object') return null;
+  return { c1: color(f.c1) || '#c89a2a', c2: color(f.c2) || '#3a2000', c3: color(f.c3) || '#fff0c0', gem: color(f.gem) || '', pattern: META.engraves.includes(f.pattern) ? f.pattern : 'lines',
+    shine: clampNum(f.shine, 0, 1, 0.6), glow: !!f.glow };
+}
 function sanitizeHolo(list, holoData) {
   return (Array.isArray(list) ? list : []).slice(0, 2).map((h, i) => {
     const o = {
@@ -255,6 +357,7 @@ function sanitizeCard(c, old, holoData) {
     serials: old ? (old.serials || 0) : 0,
     fx: META.cardFx.includes(c.fx) ? c.fx : '',
     frame: META.frames.includes(c.frame) ? c.frame : '',
+    frameCustom: sanitizeFrame(c.frameCustom),
     set: str(c.set, 30),
     variants: old ? (old.variants || []) : [],
     createdAt: old ? old.createdAt : Date.now(),
@@ -263,10 +366,11 @@ function sanitizeCard(c, old, holoData) {
     card.hp = clampInt(c.hp, 1, 99, 6);
     card.atk = clampInt(c.atk, 0, 99, 2);
     card.traits = (Array.isArray(c.traits) ? c.traits : []).filter(t => t && META.traits[t.kind]).slice(0, 5)
-      .map(t => ({ kind: t.kind, value: META.traits[t.kind].novalue ? 1 : clampInt(t.value, 0, 99, 1) }));
+      .map(t => { const d = META.traits[t.kind], o = { kind: t.kind, value: d.novalue ? 1 : clampInt(t.value, 0, 99, 1) }; if (d.v2label) o.value2 = clampInt(t.value2, 0, 99, d.v2def); return o; });
     const ab = c.ability;
     card.ability = ab && META.abilities[ab.kind]
-      ? { kind: ab.kind, name: str(ab.name, 16) || META.abilities[ab.kind].label, value: clampInt(ab.value, 0, 99, 2) } : null;
+      ? (() => { const d = META.abilities[ab.kind], o = { kind: ab.kind, name: str(ab.name, 16) || d.label, value: clampInt(ab.value, 0, 99, 2), uses: clampInt(ab.uses, 0, 99, 0), free: !!ab.free || !!d.free };
+          if (d.v2label) o.value2 = clampInt(ab.value2, 0, 99, d.v2def); return o; })() : null;
   } else if (type === 'trap') {
     const ef = c.effect || {}, tr = c.trigger || {};
     card.trigger = { kind: META.triggers[tr.kind] ? tr.kind : 'on_attacked' };
@@ -340,6 +444,17 @@ function giveCard(u, id, n = 1, src = 'gift') {
   for (let i = 0; i < n; i++) { if (!canIssue(c)) break; c.issued = (c.issued || 0) + 1; mintPrint(u, id, src); k++; }
   return k;
 }
+// 컬렉션 점수: 종류별 희귀도 + 특별판 + 특이 시리얼 + 숙련도 별
+const SCORE_R = { N: 1, R: 3, SR: 8, UR: 20, LR: 50 };
+function masteryLv(xp) { let l = 0; for (const t of META.mastery) if ((xp || 0) >= t) l++; return l; }
+function scoreOf(u) {
+  let sc = 0;
+  for (const id of Object.keys(u.collection || {})) { const c = cardOf(id); if (c) sc += (SCORE_R[c.rarity] || 1) * (id.includes('~') ? 2 : 1); }
+  for (const p of u.prints || []) { if (p.n === 1) sc += 30; else if (p.n <= 10) sc += 8; if ([7, 77, 777].includes(p.n)) sc += 10; }
+  for (const xp of Object.values(u.mastery || {})) sc += masteryLv(xp) * 2;
+  sc += ((u.packDone || []).length) * 50;
+  return sc;
+}
 function statsOf(u) {
   const st = u.st || {}, prints = u.prints || [];
   return {
@@ -349,6 +464,9 @@ function statsOf(u) {
     variants: prints.filter(p => p.v).length, serial1: prints.filter(p => p.n === 1).length,
     lucky: prints.filter(p => [7, 77, 777, 7777].includes(p.n)).length,
     trades: st.trades || 0, sales: st.sales || 0, tourWins: st.tourWins || 0, streakMax: st.streakMax || 0, packsDone: (u.packDone || []).length,
+    mastery5: Object.values(u.mastery || {}).filter(x => x >= META.mastery[4]).length, score: scoreOf(u),
+    aucWins: st.aucWins || 0, teamWins: st.teamWins || 0, aiWins: u.aiWins || 0, aiHard: st.aiHard || 0,
+    cos: ((u.cos || {}).own || []).length,
   };
 }
 
@@ -383,6 +501,83 @@ function addSeedTraps() {
   for (const u of Object.values(db.users)) for (const id of ids) if (['N', 'R'].includes(db.cards[id].rarity)) { if (u.prints) mintPrint(u, id, 'gift'); else u.collection[id] = (u.collection[id] || 0) + 1; }
   db.trapsSeeded = true;
   return ids.length;
+}
+// 🍋 유자왕 오리지널 — 마인크래프트에서 만든 원조 카드들 (수치는 게임 규격에 맞게 1/10)
+function addYoujaSet() {
+  const T = (kind, value = 1, value2) => (value2 != null ? { kind, value, value2 } : { kind, value });
+  const A = (kind, name, value, extra = {}) => ({ kind, name, value, ...extra });
+  const Mo = (name, emoji, bg, rarity, hp, atk, traits, ability, desc) => ({ type: 'monster', name, emoji, bg, rarity, hp, atk, traits, ability, desc, set: '유자왕 오리지널' });
+  const Mg = (name, emoji, bg, rarity, kind, value, desc) => ({ type: 'magic', name, emoji, bg, rarity, effect: { kind, value }, desc, set: '유자왕 오리지널' });
+  const Tr = (name, emoji, bg, rarity, trig, kind, value, desc) => ({ type: 'trap', name, emoji, bg, rarity, trigger: { kind: trig }, effect: { kind, value }, desc, set: '유자왕 오리지널' });
+  const list = [
+    Tr('유자왕', '👑', '#5a2a7a', 'SR', 'on_magic', 'negate_magic', 0, '상대방이 낸 마법 카드의 효과를 무효화한다. 사용 후 이 카드는 사라진다.'),
+    Mg('욕망의 유자리', '🏺', '#6a3a8a', 'R', 'revive_random', 1, '자신의 묘지에서 카드를 1장 랜덤으로 뽑아 패로 가져온다.'),
+    Mo('사각유자', '🟨', '#c8a21a', 'R', 8, 1, [T('taunt')], null, '이 카드가 필드에 있는 한 상대는 이 카드만 공격할 수 있다.'),
+    Mo('울어라... 지옥유자도!!', '🗡️', '#7a1a1a', 'SR', 2, 7, [T('costly_evade', 50, 1)], null, '회피의 부작용으로 회피할 때마다 공격력이 떨어진다.'),
+    Mo('what the youja', '😱', '#3a3a5a', 'SR', 6, 1, [], A('jumpscare', 'what the youja', 3, { uses: 3 }), '상대를 놀래킨 뒤 30 데미지! 한 판에 3번, 타겟팅 무시.'),
+    Mo('주화입마의 자차', '😵‍💫', '#5a1a4a', 'SR', 8, 5, [T('frenzy', 2, 3)], null, '피가 30 이하가 되면 주화입마에 빠져 공격력이 20 상승한다.'),
+    Mo('유발놈', '🤪', '#8a5a1a', 'R', 8, 4, [T('mock')], null, '더 열받는 도발로 상대의 타겟팅 능력을 무력화한다.'),
+    Mo('뿅가는 폭팔의 악마 유제', '🧨', '#8a2a0a', 'SR', 8, 4, [T('adjblast', 2)], null, '상대를 공격하면 양옆 카드도 20의 폭발 피해를 받는다.'),
+    Mo('폭주기관차', '🚂', '#3a2a2a', 'UR', 8, 5, [], A('kamikaze', '폭주 돌진', 8), '상대에게 돌진해 자폭하며 80 데미지. 그 턴엔 다른 공격 불가.'),
+    Mg('아쎄이 함박아자차 해병님!', '🫡', '#2a5a3a', 'R', 'heal_lowest', 4, '체력이 가장 적은 아군을 40 회복시킨다.'),
+    Mg('뭉탱자차의 복제술', '🪞', '#2a4a7a', 'R', 'draw_both', 1, '몬스터 팩과 마법 팩을 각각 1개씩 뽑는다.'),
+    Mg('교장 정복자차의 이름으로!!', '📢', '#7a5a1a', 'SR', 'empower', 3, '아군 하나의 데미지를 30 늘린다. 단, 사용한 턴엔 바로 공격할 수 없다.'),
+    Mg('유자시보의 오목포효', '🦁', '#5a3a1a', 'R', 'silence', 3, '상대 몬스터 하나의 특수능력을 3턴간 금지시킨다.'),
+    Mg('호잇차 (원조)', '🍋', '#a8a21a', 'R', 'cling', 1, '3턴 동안 상대 카드에 달라붙어 턴마다 10 데미지. 회피 무시.'),
+    Mo('유조 사토루', '🕶️', '#1a2a5a', 'UR', 10, 4, [T('rebirth'), T('last_guard', 40, 2)], null, '공격에 죽으면 반쪽으로 되살아나고, 체력 20 이하에선 40% 확률로 공격을 무력화한다.'),
+    Mo('광란의 유자댄서', '💃', '#8a1a6a', 'SR', 6, 3, [], A('cling', '광란의 춤', 1), '3턴 동안 상대 카드에 달라붙어 턴마다 10 데미지. 회피 무시.'),
+    Mo('오메가 유자', 'Ω', '#2a1a4a', 'UR', 7, 4, [], A('cling', '오메가 들러붙기', 2), '3턴 동안 상대 카드에 달라붙어 턴마다 데미지. 회피 무시.'),
+    Mo('쌀포식자 유미르', '🍚', '#6a5a3a', 'SR', 6, 4, [T('bully', 1)], null, '자기보다 공격력이 낮은 카드를 공격하면 체력 10을 뺏어온다.'),
+    Mo('뿅가는 쨍그랑의 악마 둔제', '🍾', '#3a5a6a', 'UR', 6, 3, [], A('last_stand', '쨍그랑', 5, { value2: 2, uses: 1 }), '한 판에 한 번, 50 데미지 + 아군 20 회복 후 산화한다.'),
+    Mo('시그마 둔기', '🗿', '#4a4a4a', 'UR', 6, 3, [], A('sigma', '시그마 선택', 4, { value2: 3, uses: 1 }), '한 판에 한 번, 40 데미지 후 산화 / 또는 10 데미지 + 아군 30 회복 중 선택.'),
+    Mg('변원의 밑장빼기', '🃏', '#2a2a3a', 'SR', 'swap_in', 2, '필드의 몬스터 하나를 패의 몬스터와 교체한다. 교체해 들어온 카드는 체력 20 감소.'),
+    Tr('옥문도란', '⛓️', '#3a1a3a', 'SR', 'on_enemy_revive', 'block_revive', 0, '상대 몬스터가 부활하려 할 때 그 부활을 1번 막는다.'),
+  ];
+  const have = new Set(Object.values(db.cards).map(c => c.name));
+  const ids = [];
+  for (const raw of list) {
+    if (have.has(raw.name)) { const ex = Object.values(db.cards).find(c => c.name === raw.name); if (ex) ids.push(ex.id); continue; }
+    const c = sanitizeCard(raw, null); db.cards[c.id] = c; ids.push(c.id);
+  }
+  const oldPack = Object.values(db.packs).find(p => p.name === '🍋 유자왕 오리지널 팩');
+  if (oldPack) oldPack.pool = [...new Set([...oldPack.pool, ...ids])];
+  else {
+    const id = 'p_' + rid(8);
+    db.packs[id] = { id, name: '🍋 유자왕 오리지널 팩', desc: '마인크래프트에서 태어난 원조 유자왕 카드들!', pool: ids, color: '#d8b81a', price: 200, size: 5, rates: { N: 40, R: 35, SR: 17, UR: 7, LR: 1 }, createdAt: Date.now() };
+  }
+  db.youjaSeeded = true;
+  return ids.length;
+}
+// ✨ 신비의 확장팩 — v8.3 새 능력 카드
+function addMysticSet() {
+  const T = (kind, value = 1) => ({ kind, value });
+  const A = (kind, name, value, extra = {}) => ({ kind, name, value, ...extra });
+  const S = '신비의 확장';
+  const Mo = (name, emoji, bg, rarity, hp, atk, traits, ability, desc) => ({ type: 'monster', name, emoji, bg, rarity, hp, atk, traits, ability, desc, set: S });
+  const Mg = (name, emoji, bg, rarity, kind, value, desc) => ({ type: 'magic', name, emoji, bg, rarity, effect: { kind, value }, desc, set: S });
+  const list = [
+    Mo('강철 선봉대', '🪖', '#4a5a6a', 'R', 7, 3, [T('vanguard'), T('armor', 1)], null, '첫 일격은 방패로 받아낸다.'),
+    Mo('뼈다귀 하이에나', '🦴', '#7a6a4a', 'R', 6, 2, [T('scavenger', 1)], null, '전장에 쓰러지는 자가 많을수록 강해진다.'),
+    Mo('시든 장미 마녀', '🥀', '#5a2a4a', 'SR', 6, 3, [T('wither', 1)], A('curse', '시드는 저주', 1), '닿는 것마다 시들어 간다.'),
+    Mo('성벽 파괴자', '🔨', '#6a3a1a', 'SR', 8, 4, [T('shieldbreak')], null, '어떤 방패도 소용없다.'),
+    Mo('번개 정령', '⚡', '#2a3a7a', 'SR', 6, 2, [T('evade', 15)], A('chain', '연쇄 번개', 3), '번개가 적에서 적으로 튄다.'),
+    Mo('영혼 교환술사', '🔄', '#3a2a6a', 'UR', 5, 2, [T('mresist', 1)], A('lifeswap', '영혼 바꿔치기', 2), '네 생명과 내 생명, 바꿔 볼까?'),
+    Mo('갈고리 해적', '🪝', '#1a4a5a', 'R', 7, 3, [], A('hook', '갈고리 던지기', 2), '숨어 봤자 끌려 나온다.'),
+    Mo('나팔수 대장', '📯', '#7a5a1a', 'SR', 6, 2, [T('aura', 1)], A('rally', '긴급 소집', 2), '나팔 소리에 지원군이 달려온다.'),
+    Mo('도박사 코인', '🪙', '#6a5a1a', 'SR', 6, 3, [T('crit', 20)], A('gamble', '올인!', 3), '인생은 한 방이야!'),
+    Mo('거울 기사', '🪞', '#5a6a7a', 'UR', 8, 3, [T('thorns', 1)], A('mirror', '거울 방패', 2), '네 공격은 네게 돌아간다.'),
+    Mo('과부하 골렘', '🔋', '#3a4a3a', 'UR', 9, 3, [T('armor', 1)], A('overload', '과부하 방출', 3), '전력을 쏟아낸 뒤엔 잠시 멈춘다.'),
+    Mg('연쇄 낙뢰', '⚡', '#2a3a8a', 'R', 'chain', 3, '하늘에서 떨어진 번개가 줄줄이 튄다.'),
+    Mg('반사의 거울', '🪞', '#4a5a7a', 'R', 'reflect', 1, '받은 만큼 돌려준다.'),
+    Mg('현상수배 전단', '💰', '#6a4a1a', 'R', 'bounty', 2, 'WANTED! 잡으면 포상금!'),
+    Mg('운명의 동전', '🪙', '#7a6a2a', 'SR', 'gamble', 3, '앞면이면 대박, 뒷면이면…'),
+  ];
+  const have = new Map(Object.values(db.cards).map(c => [c.name, c.id]));
+  const ids = list.map(raw => have.get(raw.name) || (c => (db.cards[c.id] = c).id)(sanitizeCard(raw, null)));
+  const old = Object.values(db.packs).find(p => p.name === '✨ 신비의 확장팩');
+  if (old) old.pool = [...new Set([...old.pool, ...ids])];
+  else { const id = 'p_' + rid(8); db.packs[id] = { id, name: '✨ 신비의 확장팩', desc: '반사·현상금·연쇄 번개… 새로운 능력이 가득!', pool: ids, color: '#7a5aff', price: 200, size: 5, rates: { N: 40, R: 35, SR: 17, UR: 7, LR: 1 }, createdAt: Date.now() }; }
+  db.mysticSeeded = true; return ids.length;
 }
 function seed() {
   db = { users: {}, cards: {}, packs: {}, starter: [] };
@@ -458,7 +653,14 @@ function issueToken(u) {
 const kstDay = (off = 0) => new Date(Date.now() + 9 * 3600e3 + off * 86400e3).toISOString().slice(0, 10);
 const pubUser = u => ({ id: u.id, name: u.name, coins: u.coins, collection: u.collection, deck: u.deck, wins: u.wins, losses: u.losses, draws: u.draws || 0, google: !!u.googleSub, hasPassword: !!u.hash,
   prints: u.prints || [], show: u.show || {}, tickets: u.tickets || 0, title: u.title || '', titles: u.titles || [], claimed: u.claimed || [], packDone: u.packDone || [],
-  pity: u.pity || {}, stats: statsOf(u), daily: { ...(u.daily || {}), canClaim: (u.daily || {}).last !== kstDay() } });
+  pity: u.pity || {}, stats: statsOf(u), cos: cosOf(u), mastery: u.mastery || {}, showcase: u.showcase || [], aiDay: u.aiDay || null, daily: { ...(u.daily || {}), canClaim: (u.daily || {}).last !== kstDay() } });
+function cosOf(u) {
+  u.cos = u.cos || {}; u.cos.own = u.cos.own || [];
+  if (!u.cos.back) u.cos.back = 'back_classic'; if (!u.cos.table) u.cos.table = 'table_emerald';
+  return u.cos;
+}
+const cosDef = id => META.cosmetics.find(c => c.id === id);
+const cosOwned = (u, id) => { const d = cosDef(id); return !!d && (d.price === 0 || cosOf(u).own.includes(id)); };
 function cleanDeck(u) {
   const ok = (id, type) => cardOf(id) && cardOf(id).type === type;
   u.deck.monsters = (u.deck.monsters || []).filter(id => ok(id, 'monster'));
@@ -473,7 +675,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v8.1 (2026-12-24 카드 회전·홀로 각도)';
+const APP_VERSION = 'v9.0 (2026-12-25 2:2·경매·꾸미기·컬렉션)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -664,6 +866,80 @@ app.post('/api/packs/:id/complete', auth, (req, res) => {
   save(true); res.json({ coins, user: pubUser(u) });
 });
 
+/* ---------- 🎨 꾸미기 상점 ---------- */
+app.post('/api/cos/buy', auth, (req, res) => {
+  const u = req.user, d = cosDef(String(req.body.id || ''));
+  if (!d) return bad(res, '없는 아이템입니다');
+  if (cosOwned(u, d.id)) return bad(res, '이미 가지고 있어요');
+  if (u.coins < d.price) return bad(res, '코인이 부족합니다');
+  u.coins -= d.price; cosOf(u).own.push(d.id);
+  if (d.kind === 'back' || d.kind === 'table') u.cos[d.kind] = d.id;
+  save(true); res.json({ ok: true, user: pubUser(u) });
+});
+app.post('/api/cos/equip', auth, (req, res) => {
+  const u = req.user, d = cosDef(String(req.body.id || ''));
+  if (!d || !['back', 'table'].includes(d.kind)) return bad(res, '장착할 수 없는 아이템');
+  if (!cosOwned(u, d.id)) return bad(res, '먼저 구매해 주세요');
+  cosOf(u)[d.kind] = d.id; save(); res.json({ ok: true, user: pubUser(u) });
+});
+// 🏆 쇼케이스: 내 바인더 맨 위에 자랑할 카드 3장
+app.post('/api/showcase', auth, (req, res) => {
+  const u = req.user, ids = (Array.isArray(req.body.pids) ? req.body.pids : []).map(String).slice(0, 3);
+  u.showcase = ids.filter(pid => (u.prints || []).some(p => p.p === pid));
+  save(); res.json({ ok: true, user: pubUser(u) });
+});
+
+/* ---------- 🔨 경매장 ---------- */
+const aucView = a => ({ ...a, pr: prInfo(a.pr), top: a.top ? { name: a.top.name, amt: a.top.amt, mine: false, uid: a.top.uid } : null });
+const minBid = a => (a.top ? a.top.amt + Math.max(1, Math.ceil(a.top.amt * 0.05)) : a.start);
+function settleAuction(a, reason) {
+  db.auctions = (db.auctions || []).filter(x => x !== a);
+  const sel = db.users[a.seller], c = db.cards[a.pr.c], cn = c ? c.name : '카드';
+  if (a.top && db.users[a.top.uid]) {
+    const w = db.users[a.top.uid];
+    addPrint(w, { ...a.pr, src: 'auction', at: Date.now() });
+    w.st = w.st || {}; w.st.aucWins = (w.st.aucWins || 0) + 1; w.st.trades = (w.st.trades || 0) + 1;
+    notify(w.id, { kind: 'trade', text: `🔨 [${cn}] No.${a.pr.n} 낙찰! (${a.top.amt} 코인)` });
+    if (sel) { const got = Math.floor(a.top.amt * (1 - RULES.MARKET_FEE)); sel.coins += got; sel.st = sel.st || {}; sel.st.sales = (sel.st.sales || 0) + 1; notify(sel.id, { kind: 'sale', text: `🔨 경매 [${cn}] 이(가) ${got} 코인에 낙찰되었어요! ${reason || ''}` }); }
+  } else if (sel) { addPrint(sel, a.pr); notify(sel.id, { kind: 'sale', text: `🔨 경매 [${cn}] 입찰자가 없어 돌아왔어요` }); }
+  save(true);
+}
+setInterval(() => { if (!db) return; for (const a of [...(db.auctions || [])]) if (Date.now() >= a.ends) settleAuction(a); }, 15000);
+app.get('/api/auctions', auth, (req, res) => res.json({ auctions: (db.auctions || []).filter(a => db.cards[a.pr.c]).map(a => { const v = aucView(a); if (v.top) v.top.mine = a.top.uid === req.user.id; delete (v.top || {}).uid; v.minBid = minBid(a); return v; }) }));
+app.post('/api/auctions/create', auth, (req, res) => {
+  const u = req.user, start = clampInt(req.body.start, 1, 1e7, 0), hours = [1, 6, 24].includes(+req.body.hours) ? +req.body.hours : 6;
+  const buyout = clampInt(req.body.buyout, 0, 1e8, 0);
+  if (!start) return bad(res, '시작가를 정해주세요');
+  if (buyout && buyout <= start) return bad(res, '즉시 구매가는 시작가보다 높아야 해요');
+  db.auctions = db.auctions || [];
+  if (db.auctions.filter(a => a.seller === u.id).length >= 5) return bad(res, '경매는 한 번에 5개까지 올릴 수 있어요');
+  const pr = takePrint(u, String(req.body.pid || '')); if (!pr) return bad(res, '그 카드를 가지고 있지 않습니다');
+  db.auctions.unshift({ id: 'a_' + rid(8), seller: u.id, sellerName: u.name, pr, start, buyout, top: null, bids: 0, at: Date.now(), ends: Date.now() + hours * 3600e3 });
+  save(true); res.json({ ok: true, user: pubUser(u) });
+});
+app.post('/api/auctions/bid', auth, (req, res) => {
+  const u = req.user, a = (db.auctions || []).find(x => x.id === req.body.id);
+  if (!a || Date.now() >= a.ends) return bad(res, '끝났거나 없는 경매입니다');
+  if (a.seller === u.id) return bad(res, '내 경매에는 입찰할 수 없어요');
+  let amt = clampInt(req.body.amount, 1, 1e8, 0);
+  if (a.buyout && amt >= a.buyout) amt = a.buyout;
+  if (amt < minBid(a)) return bad(res, `최소 ${minBid(a)} 코인 이상 불러야 해요`);
+  const already = a.top && a.top.uid === u.id ? a.top.amt : 0;
+  if (u.coins < amt - already) return bad(res, '코인이 부족합니다');
+  u.coins -= amt - already;                                        // 입찰금은 맡겨둠 (밀리면 돌려받음)
+  if (a.top && a.top.uid !== u.id) { const prev = db.users[a.top.uid]; if (prev) { prev.coins += a.top.amt; notify(prev.id, { kind: 'sale', text: `🔨 [${(db.cards[a.pr.c] || {}).name}] 경매에서 더 높은 입찰이 나왔어요 (${a.top.amt} 코인 환불)` }); } }
+  a.top = { uid: u.id, name: u.name, amt }; a.bids++;
+  if (a.ends - Date.now() < 60e3) a.ends = Date.now() + 60e3;     // 막판 입찰하면 1분 연장
+  if (a.buyout && amt >= a.buyout) { settleAuction(a, '(즉시 구매)'); return res.json({ ok: true, won: true, user: pubUser(u) }); }
+  save(true); res.json({ ok: true, user: pubUser(u) });
+});
+app.post('/api/auctions/cancel', auth, (req, res) => {
+  const u = req.user, a = (db.auctions || []).find(x => x.id === req.body.id && x.seller === u.id);
+  if (!a) return bad(res, '내 경매가 아닙니다');
+  if (a.top) return bad(res, '입찰자가 있는 경매는 취소할 수 없어요');
+  db.auctions = db.auctions.filter(x => x !== a); addPrint(u, a.pr); save(true); res.json({ ok: true, user: pubUser(u) });
+});
+
 /* ---------- 거래소 · 1:1 거래 ---------- */
 const prInfo = pr => { const c = db.cards[pr.c]; const v = c && pr.v ? (c.variants || []).find(x => x.id === pr.v) : null; return { ...pr, max: v ? v.max : (c && c.limited ? c.maxCopies : 0) }; };
 app.get('/api/market', auth, (req, res) => res.json({ listings: (db.market || []).filter(l => db.cards[l.pr.c]).map(l => ({ ...l, pr: prInfo(l.pr) })) }));
@@ -696,12 +972,13 @@ app.post('/api/market/cancel', auth, (req, res) => {
   save(true); res.json({ ok: true, user: pubUser(u) });
 });
 app.get('/api/players', auth, (req, res) => res.json({ players: Object.values(db.users).filter(x => x.id !== req.user.id)
-  .map(x => ({ name: x.name, title: x.title || '', cards: (x.prints || []).length, wins: x.wins })).sort((a, b) => b.cards - a.cards).slice(0, 300) }));
+  .map(x => ({ name: x.name, title: x.title || '', cards: (x.prints || []).length, wins: x.wins, score: scoreOf(x) })).sort((a, b) => b.score - a.score).slice(0, 300) }));
 // 다른 사람의 바인더 (공개 수집첩)
 app.get('/api/binder/:name', auth, (req, res) => {
   const t = Object.values(db.users).find(x => x.name.toLowerCase() === String(req.params.name).toLowerCase());
   if (!t) return bad(res, '없는 플레이어입니다', 404);
-  res.json({ name: t.name, title: t.title || '', wins: t.wins, losses: t.losses, prints: (t.prints || []).map(prInfo) });
+  res.json({ name: t.name, title: t.title || '', wins: t.wins, losses: t.losses, prints: (t.prints || []).map(prInfo), score: scoreOf(t), mastery: t.mastery || {},
+    showcase: (t.showcase || []).map(pid => (t.prints || []).find(p => p.p === pid)).filter(Boolean).map(prInfo), back: cosOf(t).back });
 });
 const tradeView = t => ({ ...t, give: t.give.map(pid => { const pr = (db.users[t.from].prints || []).find(x => x.p === pid); return pr ? prInfo(pr) : { p: pid, gone: true }; }),
   want: t.want.map(pid => { const pr = ((db.users[t.to] || {}).prints || []).find(x => x.p === pid); return pr ? prInfo(pr) : { p: pid, gone: true }; }) });
@@ -966,14 +1243,19 @@ const rooms = new Map(), userRoom = new Map();
 
 const E = m => { throw new Error(m); };
 const tv = (inst, k) => { const t = inst && inst.traits && inst.traits.find(x => x.kind === k); return t ? (t.value || 1) : 0; };
+const tv2 = (inst, k) => { const t = inst && inst.traits && inst.traits.find(x => x.kind === k); return t ? (t.value2 != null ? t.value2 : (META.traits[k].v2def || 0)) : 0; };
 const nm = inst => (cardOf(inst.cardId) ? cardOf(inst.cardId).name : '???');
-const pn = (g, p) => (g.players[p] ? g.players[p].name : '?');
+const pn = (g, p) => (g.mode === 'team' ? teamName(g, p) : g.players[p] ? g.players[p].name : '?');
+const teamOf = (g, side) => g.players.map((pl, i) => [pl, i]).filter(([pl]) => pl.team === side);
+const teamName = (g, side) => (side === 0 ? '🔴 ' : '🔵 ') + teamOf(g, side).map(([pl]) => pl.name).join(' & ');
 function log(g, m) { g.log.push({ t: Date.now(), m }); if (g.log.length > 150) g.log.shift(); }
 function fx(g, f) { g.fx.push(f); }
 const alive = s => s.field.m.map((m, i) => (m ? i : -1)).filter(i => i >= 0);
 
 function effAtk(g, side, m) {
   let a = m.atk + (tv(m, 'rage') && m.hp * 2 <= m.maxHp ? tv(m, 'rage') : 0);
+  if (tv(m, 'frenzy') && m.hp <= tv2(m, 'frenzy')) a += tv(m, 'frenzy');
+  if (m.st.empT > 0) a += m.st.emp || 0;
   if (g && g.sides[side]) {
     for (const o of g.sides[side].field.m) if (o && o !== m) a += tv(o, 'aura');
     for (const o of g.sides[1 - side].field.m) if (o) a -= tv(o, 'hex');
@@ -981,9 +1263,13 @@ function effAtk(g, side, m) {
   return Math.max(0, a);
 }
 const isTaunt = m => m.st.taunt || !!tv(m, 'taunt');
-function targetable(g, side) { // side 진영 몬스터 중, 상대가 공격·능력으로 지정할 수 있는 슬롯
+const hasMock = (g, side) => g.sides[side] && g.sides[side].field.m.some(m => m && tv(m, 'mock'));
+// side 진영 몬스터 중, 상대가 공격·능력으로 지정할 수 있는 슬롯 (free = 도발·은신 무시)
+function targetable(g, side, free = false) {
   const s = g.sides[side];
+  if (free) return alive(s);
   let l = alive(s).filter(i => !s.field.m[i].st.stealth);
+  if (hasMock(g, 1 - side)) return l;                      // 조롱: 상대 도발 무시
   const t = l.filter(i => isTaunt(s.field.m[i]));
   return t.length ? t : l;
 }
@@ -1001,7 +1287,7 @@ function mkInst(cardId) {
   if (c.type === 'monster') {
     const m = { iid: rid(10), cardId, hp: c.hp, maxHp: c.hp, atk: c.atk, shield: 0, revived: false, endured: false,
       traits: c.traits.map(t => ({ ...t })), ability: c.ability ? { ...c.ability } : null,
-      st: { poison: 0, burn: 0, burnT: 0, stun: 0, silence: 0, vuln: 0, taunt: false, stealth: false } };
+      st: { poison: 0, burn: 0, burnT: 0, stun: 0, silence: 0, vuln: 0, taunt: false, stealth: false, fear: 0, cling: 0, clingT: 0, emp: 0, empT: 0, tired: 0, reflect: 0, bounty: 0 }, used: 0, half: false };
     m.shield = tv(m, 'barrier');
     m.st.stealth = !!tv(m, 'stealth');
     return m;
@@ -1010,9 +1296,21 @@ function mkInst(cardId) {
   return { iid: rid(10), cardId, effect: { ...c.effect } };
 }
 function startGame(g) {
+  if (g.mode === 'team') {
+    g.ctl = [-1, -1];
+    g.sides = [0, 1].map(side => {
+      const mem = teamOf(g, side).map(([pl]) => { const u = db.users[pl.uid]; cleanDeck(u); return u.deck; });
+      return { deckM: shuffle(mem.flatMap(d => d.monsters)), deckG: shuffle(mem.flatMap(d => d.magics)), drawnM: [], drawnG: [],
+        field: { m: [null, null, null], g: [null, null] }, reserveM: [], reserveG: [], grave: [], score: 0, placed: false };
+    });
+    g.phase = 'rps'; fx(g, { t: 'phase', phase: 'rps' });
+    log(g, '👥 2:2 팀전 시작! 팀원끼리 덱을 합치고, 턴마다 번갈아 조종합니다. 가위바위보로 선공을 정해요.');
+    return;
+  }
   g.sides = g.players.map(pl => {
-    const u = db.users[pl.uid]; cleanDeck(u);
-    return { deckM: shuffle(u.deck.monsters.slice()), deckG: shuffle(u.deck.magics.slice()), drawnM: [], drawnG: [],
+    let dk;
+    if (pl.bot) dk = pl.deck; else { const u = db.users[pl.uid]; cleanDeck(u); dk = u.deck; }
+    return { deckM: shuffle(dk.monsters.slice()), deckG: shuffle(dk.magics.slice()), drawnM: [], drawnG: [],
       field: { m: [null, null, null], g: [null, null] }, reserveM: [], reserveG: [], grave: [], score: 0, placed: false };
   });
   g.phase = 'rps'; fx(g, { t: 'phase', phase: 'rps' });
@@ -1027,7 +1325,7 @@ function heal(g, m, v) {
   fx(g, { t: 'heal', iid: m.iid, v: d });
   return d;
 }
-const NEG = ['poison', 'burn', 'stun', 'silence'];
+const NEG = ['poison', 'burn', 'stun', 'silence', 'fear'];
 function status(g, m, kind, v) {
   if (!m) return false;
   if (NEG.includes(kind) && tv(m, 'purity')) { fx(g, { t: 'immune', iid: m.iid }); return false; }
@@ -1038,11 +1336,17 @@ function status(g, m, kind, v) {
   else if (kind === 'vuln') m.st.vuln += v;
   else if (kind === 'taunt') m.st.taunt = true;
   else if (kind === 'stealth') m.st.stealth = true;
+  else if (kind === 'fear') m.st.fear = 1;
+  else if (kind === 'cling') { m.st.cling = Math.max(m.st.cling, v); m.st.clingT = 3; }
+  else if (kind === 'emp') { m.st.emp += v; m.st.empT = 2; }
+  else if (kind === 'tired') m.st.tired = 1;
+  else if (kind === 'reflect') m.st.reflect = 1;
+  else if (kind === 'bounty') m.st.bounty = Math.max(m.st.bounty || 0, v);
   fx(g, { t: 'status', iid: m.iid, s: kind, v });
   log(g, `${nm(m)}: ${META.statuses[kind].label}${v > 1 && kind !== 'stun' ? ' ' + v : ''}`);
   return true;
 }
-function cleanse(m) { m.st.poison = 0; m.st.burn = 0; m.st.burnT = 0; m.st.stun = 0; m.st.silence = 0; m.st.vuln = 0; }
+function cleanse(m) { m.st.poison = 0; m.st.burn = 0; m.st.burnT = 0; m.st.stun = 0; m.st.silence = 0; m.st.vuln = 0; m.st.fear = 0; m.st.cling = 0; m.st.clingT = 0; m.st.bounty = 0; }
 function atkDown(g, m, v) { if (!m) return; const n = Math.min(v, m.atk); m.atk -= n; fx(g, { t: 'atk', iid: m.iid, v: -n }); }
 function atkUp(g, m, v) { if (!m) return; m.atk += v; fx(g, { t: 'atk', iid: m.iid, v }); }
 
@@ -1050,9 +1354,20 @@ function atkUp(g, m, v) { if (!m) return; m.atk += v; fx(g, { t: 'atk', iid: m.i
 function damage(g, src, dst, amt, o = {}) {
   const t = instAt(g, dst); if (!t) return -1;
   const a = instAt(g, src);
+  if (!o.magic && !o.status && a && src.side !== dst.side && t.st.reflect) {     // 거울: 몬스터의 공격·능력을 되돌림
+    t.st.reflect = 0; fx(g, { t: 'negate', iid: t.iid, label: '반사!' }); log(g, `🪞 ${nm(t)}: 반사! ${nm(a)}에게 ${amt} 되돌림`);
+    damage(g, dst, src, amt, {}); return -1;
+  }
+  if (!o.status && amt > 0 && tv(t, 'vanguard') && !t.vgUsed) { t.vgUsed = true; fx(g, { t: 'negate', iid: t.iid, label: '선봉 방패!' }); log(g, `🪖 ${nm(t)}: 선봉 방패로 무효!`); return -1; }
   if (!o.magic && !o.pierce && !o.status) {
     const ev = tv(t, 'evade');
     if (ev && Math.random() * 100 < ev) { fx(g, { t: 'miss', iid: t.iid }); log(g, `${nm(t)} 회피!`); return -1; }
+    const ce = tv(t, 'costly_evade');
+    if (ce && Math.random() * 100 < ce) { fx(g, { t: 'miss', iid: t.iid }); log(g, `${nm(t)} 회피! 대가로 공격력 -${tv2(t, 'costly_evade')}`); atkDown(g, t, tv2(t, 'costly_evade')); return -1; }
+  }
+  if (!o.magic && !o.status && a) {
+    const lg = tv(t, 'last_guard');
+    if (lg && t.hp <= tv2(t, 'last_guard') && Math.random() * 100 < (t.half ? lg / 2 : lg)) { fx(g, { t: 'negate', iid: t.iid, label: '최후의 방어!' }); log(g, `${nm(t)}: 최후의 방어로 무효!`); return -1; }
   }
   let d = Math.max(0, amt);
   if (a && o.attack) {
@@ -1063,6 +1378,7 @@ function damage(g, src, dst, amt, o = {}) {
   if (!o.pierce && !o.status) { const ar = tv(t, 'armor'); if (ar) d = Math.max(0, d - ar); }
   if (o.magic) { const mr = tv(t, 'mresist'); if (mr) d = Math.max(0, d - mr); }
   const fo = tv(t, 'fortify'); if (fo) d = Math.min(d, fo);
+  if (a && !o.status && t.shield > 0 && tv(a, 'shieldbreak')) { fx(g, { t: 'block', iid: t.iid, v: t.shield, label: '보호막 파괴!' }); log(g, `🔨 ${nm(t)}의 보호막 ${t.shield} 파괴`); t.shield = 0; }
   if (!o.status && t.shield > 0 && d > 0) { const b = Math.min(t.shield, d); t.shield -= b; d -= b; fx(g, { t: 'block', iid: t.iid, v: b }); }
   const hpBefore = t.hp;
   t.hp -= d;
@@ -1070,10 +1386,14 @@ function damage(g, src, dst, amt, o = {}) {
   if (t.hp > 0 && t.hp * 2 <= t.maxHp && hpBefore * 2 > t.maxHp) fireTraps(g, dst.side, 'on_low_hp', { src: src && src.side !== dst.side ? src : null, ally: dst });
   if (a && o.attack && a.hp > 0) {
     if (d > 0 && tv(a, 'lifesteal')) heal(g, a, tv(a, 'lifesteal'));
+    if (tv(a, 'bully') && t.hp > 0 && effAtk(g, dst.side, t) < effAtk(g, src.side, a)) {
+      const n = Math.min(t.hp, tv(a, 'bully')); t.hp -= n; fx(g, { t: 'dmg', iid: t.iid, v: n }); heal(g, a, n); log(g, `${nm(a)}: 약자 착취! 체력 ${n} 빼앗음`);
+    }
     if (t.hp > 0) {
       if (tv(a, 'venom')) status(g, t, 'poison', tv(a, 'venom'));
       if (tv(a, 'ignite')) status(g, t, 'burn', tv(a, 'ignite'));
       if (tv(a, 'frostbite') && Math.random() * 100 < tv(a, 'frostbite')) status(g, t, 'stun', 1);
+      if (tv(a, 'wither')) atkDown(g, t, tv(a, 'wither'));
     }
     const th = tv(t, 'thorns');
     if (th) { a.hp -= th; fx(g, { t: 'dmg', iid: a.iid, v: th, thorns: true }); log(g, `가시 반사! ${nm(a)} -${th}`); }
@@ -1082,7 +1402,7 @@ function damage(g, src, dst, amt, o = {}) {
     }
     if (a.hp <= 0 && instAt(g, src) === a) kill(g, src.side, src.slot, {});
   }
-  if (t.hp <= 0 && instAt(g, dst) === t) kill(g, dst.side, dst.slot, { magic: o.magic, killer: src });
+  if (t.hp <= 0 && instAt(g, dst) === t) kill(g, dst.side, dst.slot, { magic: o.magic, killer: src, byAttack: !!o.attack });
   return d;
 }
 function kill(g, side, slot, o = {}) {
@@ -1091,9 +1411,19 @@ function kill(g, side, slot, o = {}) {
   if (!o.noRevive && tv(t, 'endure') && !t.endured) {
     t.endured = true; t.hp = 1; fx(g, { t: 'endure', iid: t.iid }); log(g, `${nm(t)} 버텼다!`); return;
   }
-  if (!o.magic && !o.noRevive && tv(t, 'revive') && !t.revived) {
-    t.revived = true; t.hp = Math.min(t.maxHp, tv(t, 'revive')); t.shield = 0; cleanse(t);
-    fx(g, { t: 'revive', iid: t.iid }); log(g, `${nm(t)} 부활!`); return;
+  const canRev = !o.magic && !o.noRevive && tv(t, 'revive') && !t.revived;
+  const canReb = !o.noRevive && tv(t, 'rebirth') && !t.reborn && o.killer && o.killer.side !== side && o.byAttack;
+  if (canRev || canReb) {
+    // 상대가 '상대 부활 시' 함정을 깔아뒀다면 막힘
+    const tr = fireTraps(g, 1 - side, 'on_enemy_revive', { src: { side, slot } });
+    if (tr.negate) { log(g, `${nm(t)}의 부활이 봉쇄되었다!`); if (canRev) t.revived = true; if (canReb) t.reborn = true; }
+    else if (canRev) {
+      t.revived = true; t.hp = Math.min(t.maxHp, tv(t, 'revive')); t.shield = 0; cleanse(t);
+      fx(g, { t: 'revive', iid: t.iid }); log(g, `${nm(t)} 부활!`); return;
+    } else {
+      t.reborn = true; t.half = true; t.maxHp = Math.max(1, Math.ceil(t.maxHp / 2)); t.hp = t.maxHp; t.atk = Math.max(0, Math.floor(t.atk / 2)); t.shield = 0; cleanse(t);
+      fx(g, { t: 'revive', iid: t.iid }); log(g, `${nm(t)} 반쪽 부활! (체력·공격력 절반)`); return;
+    }
   }
   s.field.m[slot] = null; s.grave.push(t.cardId);
   g.sides[1 - side].score++;
@@ -1102,6 +1432,12 @@ function kill(g, side, slot, o = {}) {
   if (s.reserveM.length) g.pending.push({ side, slot });
   const killer = o.killer && instAt(g, o.killer);
   if (killer && o.killer.side !== side && tv(killer, 'bloodlust')) { heal(g, killer, tv(killer, 'bloodlust')); atkUp(g, killer, 1); }
+  for (const S of g.sides) for (const m of S.field.m) if (m && tv(m, 'scavenger') && (m.scav || 0) < 3) { m.scav = (m.scav || 0) + 1; atkUp(g, m, tv(m, 'scavenger')); }
+  if (t.st.bounty) {
+    const K = g.sides[1 - side]; let n = 0;
+    for (let k = 0; k < t.st.bounty && K.deckM.length + K.deckG.length; k++) { const ks = [K.deckM.length ? 'M' : null, K.deckG.length ? 'G' : null].filter(Boolean); const X = pick(ks); K['reserve' + X].push(K['deck' + X].pop()); n++; }
+    if (n) { fx(g, { t: 'draw', side: 1 - side }); log(g, `💰 현상금 획득! ${pn(g, 1 - side)} 예비 카드 +${n}`); }
+  }
   const ve = tv(t, 'vengeance');
   if (ve) { log(g, `${nm(t)}의 복수!`); for (const i of alive(g.sides[1 - side])) damage(g, null, { side: 1 - side, slot: i }, ve, {}); }
   const dg = tv(t, 'deathgift');
@@ -1156,12 +1492,15 @@ function startTurn(g) {
   const p = g.turn, s = g.sides[p];
   fx(g, { t: 'turn', side: p, no: g.turnNo });
   log(g, `── ${pn(g, p)}의 턴 (${g.turnNo}) ──`);
+  if (g.mode === 'team' && !g.sim) { g.ctl[p] = (g.ctl[p] + 1) % 2; const c = ctlOf(g, p); if (c >= 0) log(g, `🎮 이번 턴 조종: ${g.players[c].name}`); }
   fireTraps(g, 1 - p, 'on_enemy_turn', {});
   for (let i = 0; i < 3; i++) {
     const m = s.field.m[i]; if (!m) continue;
     if (m.st.poison > 0) { damage(g, null, { side: p, slot: i }, m.st.poison, { status: 'poison' }); m.st.poison = Math.max(0, m.st.poison - 1); }
     if (s.field.m[i] !== m) continue;
     if (m.st.burnT > 0) { damage(g, null, { side: p, slot: i }, m.st.burn, { status: 'burn' }); m.st.burnT--; if (!m.st.burnT) m.st.burn = 0; }
+    if (s.field.m[i] !== m) continue;
+    if (m.st.clingT > 0) { damage(g, null, { side: p, slot: i }, m.st.cling, { status: 'cling' }); if (s.field.m[i] === m) { m.st.clingT--; if (!m.st.clingT) m.st.cling = 0; } }
     if (s.field.m[i] !== m) continue;
     if (tv(m, 'regen') && m.hp < m.maxHp) heal(g, m, tv(m, 'regen'));
     if (tv(m, 'growth')) atkUp(g, m, tv(m, 'growth'));
@@ -1173,7 +1512,10 @@ function startTurn(g) {
   tidyPending(g); checkWin(g);
 }
 function endTurn(g) {
-  for (const m of g.sides[g.turn].field.m) if (m) { if (m.st.stun > 0) m.st.stun--; if (m.st.silence > 0) m.st.silence--; }
+  for (const m of g.sides[g.turn].field.m) if (m) {
+    if (m.st.stun > 0) m.st.stun--; if (m.st.silence > 0) m.st.silence--; m.st.tired = 0;
+    if (m.st.empT > 0) { m.st.empT--; if (!m.st.empT) m.st.emp = 0; }
+  }
   g.turn = 1 - g.turn; startTurn(g);
 }
 function post(g) { tidyPending(g); checkWin(g); }
@@ -1209,6 +1551,7 @@ function trapEffect(g, side, tc, ctx, trigger) {
   switch (ef.kind) {
     case 'negate_attack': if (trigger === 'on_attacked') { fx(g, { t: 'negate', iid: srcAlive && srcAlive.iid, label: '공격 무효!' }); log(g, '공격이 무효가 되었다!'); return true; } return false;
     case 'negate_ability': if (trigger === 'on_ability') { fx(g, { t: 'negate', iid: srcAlive && srcAlive.iid, label: '능력 무효!' }); log(g, '특수능력이 무효가 되었다!'); return true; } return false;
+    case 'block_revive': if (trigger === 'on_enemy_revive') { fx(g, { t: 'negate', label: '부활 봉쇄!' }); return true; } return false;
     case 'negate_magic': if (trigger === 'on_magic') { fx(g, { t: 'negate', label: '마법 무효!' }); log(g, '마법이 무효가 되었다!'); return true; } return false;
   }
   // 원인 몬스터가 없으면 무작위 적으로
@@ -1240,13 +1583,18 @@ function trapEffect(g, side, tc, ctx, trigger) {
 // w = 0/1 승자, -1 = 무승부
 function finish(g, w, reason) {
   if (g.phase === 'over') return;
+  if (g.sim) { g.phase = 'over'; g.winner = w; g.draw = w === -1; return; }   // AI 수읽기용 가상 판
   const draw = w === -1;
   g.phase = 'over'; g.winner = w; g.draw = draw; g.overReason = reason; g.pending = []; g.rewards = [0, 0]; g.drawOffer = null;
   g.rewardDetail = [[], []];
   const quit = /항복|나감|끊김/.test(reason);
-  g.players.forEach((pl, i) => {
+  g.rewards = g.players.map(() => 0); g.rewardDetail = g.players.map(() => []);
+  if (g.ai) { finishAi(g, w, draw, quit); }
+  else g.players.forEach((pl, pi) => {
     const u = db.users[pl.uid]; if (!u) return;
-    const my = g.sides[i] ? g.sides[i].score : 0, op = g.sides[1 - i] ? g.sides[1 - i].score : 0, D = g.rewardDetail[i];
+    const i = g.mode === 'team' ? pl.team : pi;
+    const my = g.sides[i] ? g.sides[i].score : 0, op = g.sides[1 - i] ? g.sides[1 - i].score : 0, D = g.rewardDetail[pi];
+    if (g.mode === 'team' && i === w && !draw) { u.st = u.st || {}; u.st.teamWins = (u.st.teamWins || 0) + 1; }
     const add = (label, v) => { if (v > 0) D.push([label, v]); };
     if (draw) { add('무승부', RULES.DRAW_REWARD); add(`격파 ${my}점`, my * RULES.POINT_BONUS); u.streak = 0; }
     else if (i === w) {
@@ -1262,9 +1610,10 @@ function finish(g, w, reason) {
       if (!quit) add(`격파 ${my}점`, my * RULES.POINT_BONUS);
     }
     const r = D.reduce((a, [, v]) => a + v, 0);
-    u.coins += r; g.rewards[i] = r;
+    u.coins += r; g.rewards[pi] = r;
     if (draw) u.draws = (u.draws || 0) + 1; else if (i === w) u.wins++; else u.losses++;
   });
+  gainMastery(g, w);
   save(); fx(g, { t: 'over', winner: w, draw });
   log(g, draw ? `🤝 무승부! (${reason})` : `🏆 ${pn(g, w)} 승리! (${reason})`);
   if (g.tourney && draw) { log(g, '🏆 토너먼트는 승자가 필요해요 — 재경기 방이 열립니다'); tourneyRematch(g); }
@@ -1275,6 +1624,177 @@ function finish(g, w, reason) {
     rooms.delete(g.code);
   }, 10 * 60 * 1000);
 }
+// ⭐ 카드 숙련도: 이번 판에 필드에 나왔던 내 카드들 (이기면 2배)
+function gainMastery(g, w) {
+  if (g.turnNo < 4) return;
+  g.players.forEach((pl, pi) => {
+    const u = !pl.bot && db.users[pl.uid]; if (!u) return;
+    const side = g.mode === 'team' ? pl.team : pi, S = g.sides[side]; if (!S) return;
+    const seen = new Set([...S.grave, ...S.field.m.filter(Boolean).map(m => m.cardId), ...S.field.g.filter(Boolean).map(m => m.cardId)]);
+    u.mastery = u.mastery || {};
+    for (const id of seen) if (u.collection[id]) {
+      const before = masteryLv(u.mastery[id]); u.mastery[id] = (u.mastery[id] || 0) + (side === w ? 2 : 1);
+      const after = masteryLv(u.mastery[id]);
+      if (after > before) notify(u.id, { kind: 'mastery', text: `⭐ [${(cardOf(id) || {}).name}] 숙련도 ★${after}!` });
+    }
+  });
+}
+// 2:2 — 이번 턴을 조종하는 팀원 (나간 팀원은 건너뜀)
+function ctlOf(g, side) {
+  const mem = teamOf(g, side); if (!mem.length) return -1;
+  const on = mem.filter(([pl]) => pl.connected);
+  const pick = mem[((g.ctl && g.ctl[side]) || 0) % mem.length];
+  return pick && pick[0].connected ? pick[1] : on.length ? on[0][1] : pick[1];
+}
+
+/* ===== 🤖 AI 대전 ===== */
+function aiToday(u) {
+  const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  if (!u.aiDay || u.aiDay.d !== d) u.aiDay = { d, coins: 0, games: 0 };
+  return u.aiDay;
+}
+function finishAi(g, w, draw, quit) {
+  const i = g.players.findIndex(p => !p.bot), pl = g.players[i], u = pl && db.users[pl.uid]; if (!u) return;
+  const R = RULES.AI[g.ai] || RULES.AI.normal, D = g.rewardDetail[i], my = g.sides[i] ? g.sides[i].score : 0;
+  const add = (label, v) => { if (v > 0) D.push([label, v]); };
+  const played = g.turnNo >= 6;            // 바로 나가는 꼼수 방지: 6턴 이상 싸워야 보상
+  if (quit && i !== w) { D.push(['중도 포기 — 보상 없음', 0]); }
+  else if (draw) { add('🤖 무승부', Math.round(R.win / 2)); add(`격파 ${my}점`, my * RULES.AI_POINT_BONUS); }
+  else if (i === w) { add(`🤖 AI(${R.label}) 승리`, R.win); add(`격파 ${my}점`, my * RULES.AI_POINT_BONUS); if (g.ai === 'hard') { u.st = u.st || {}; u.st.aiHard = (u.st.aiHard || 0) + 1; } }
+  else if (played) { add('🤖 참가', R.lose); add(`격파 ${my}점`, my * RULES.AI_POINT_BONUS); }
+  else D.push(['너무 빨리 끝나서 보상 없음 (6턴 이상)', 0]);
+  let r = D.reduce((a, [, v]) => a + v, 0);
+  const day = aiToday(u); day.games++;
+  if (r > 0 && day.coins >= RULES.AI_DAILY_CAP) { const cut = r - Math.max(1, Math.round(r * 0.2)); D.push([`오늘 AI 보상 상한 ${RULES.AI_DAILY_CAP} 초과 (20%만)`, -cut]); r -= cut; }
+  day.coins += r; u.coins += r; g.rewards[i] = r;
+  if (draw) u.aiDraws = (u.aiDraws || 0) + 1; else if (i === w) u.aiWins = (u.aiWins || 0) + 1; else u.aiLosses = (u.aiLosses || 0) + 1;
+}
+function aiDeck(level) {
+  const all = Object.values(db.cards).filter(c => !c.hidden);
+  // 난이도별로 카드 힘(체력·공격·특성)을 기준으로 고른다: 어려움 = 상위권, 쉬움 = 하위권
+  const band = { easy: [0.3, 1], normal: [0, 0.85], hard: [0, 0.45] }[level] || [0, 1];
+  const mons = all.filter(c => c.type === 'monster').sort((x, y) => aiMonVal(y) - aiMonVal(x));
+  const lo = Math.floor(mons.length * band[0]), hi = Math.max(lo + 4, Math.ceil(mons.length * band[1]));
+  const pool = mons.slice(lo, hi), mags = all.filter(c => c.type === 'magic' || c.type === 'trap');
+  const pickN = (arr, n) => Array.from({ length: n }, () => arr[Math.floor(Math.random() * arr.length)].id);
+  return { monsters: pickN(pool.length ? pool : mons, 12), magics: mags.length ? pickN(mags, 10) : [] };
+}
+const SELF_KILL = new Set(['selfdestruct', 'kamikaze', 'last_stand', 'sacrifice', 'gamble']);
+function aiMonVal(c) { return c ? (c.hp || 0) + (c.atk || 0) * 1.6 + (c.traits || []).length * 1.5 + (c.ability ? 2 : 0) : 0; }
+function aiChoose(g, b) {
+  const me = g.sides[b], op = g.sides[1 - b], lv = g.ai, R = Math.random;
+  const noisy = lv === 'easy' ? 6 : lv === 'normal' ? 2 : 0.3;
+  if (g.phase === 'rps') return [{ type: 'rps', choice: 'rps'[Math.floor(R() * 3)] }];
+  if (g.phase === 'draw') return [{ type: 'pull', kind: me.drawnM.length < RULES.DRAW && me.deckM.length ? 'm' : 'g' }];
+  if (g.phase === 'place') {
+    const rank = (arr, f) => arr.map((id, i) => [i, f(cardOf(id)) + R() * noisy * 2]).sort((x, y) => y[1] - x[1]).map(x => x[0]);
+    return [{ type: 'place', m: rank(me.drawnM, aiMonVal).slice(0, RULES.FIELD_M), g: rank(me.drawnG, c => (c && c.rarity ? 'NRSUL'.indexOf(c.rarity[0]) : 0)).slice(0, RULES.FIELD_G) }];
+  }
+  if (g.phase !== 'battle') return [];
+  if (g.drawOffer === 1 - b) return [{ type: me.score < op.score ? 'draw_offer' : 'draw_decline' }];
+  if (g.pending.length) {
+    if (g.pending[0].side !== b) return [];
+    const best = me.reserveM.map((id, i) => [i, aiMonVal(cardOf(id)) + R() * noisy]).sort((x, y) => y[1] - x[1]);
+    return best.length ? [{ type: 'replace', idx: best[0][0] }] : [];
+  }
+  if (g.turn !== b) return [];
+  const out = [];
+  // 1) 빈 자리 채우기 (무료 행동)
+  if (me.reserveM.length && me.field.m.some(x => !x)) out.push({ type: 'reserve', kind: 'm', idx: 0 });
+  if (me.reserveG.length && me.field.g.some(x => !x)) out.push({ type: 'reserve', kind: 'g', idx: 0 });
+  if (out.length) return out;
+  const foes = alive(op), mine = alive(me), cands = [];
+  const kills = (t, d) => d >= t.hp + (t.shield || 0);
+  // 2) 마법
+  if (g.magicUsed < magicLimit(g)) me.field.g.forEach((mc, sl) => {
+    if (!mc || mc.trap) return;
+    const def = META.magics[mc.effect.kind]; if (!def) return;
+    const v = mc.effect.value || 0;
+    if (def.pick && !me.reserveM.length) return;
+    if (def.target === 'enemy') { if (!foes.length) return; const ti = foes.slice().sort((x, y) => op.field.m[x].hp - op.field.m[y].hp)[0]; cands.push([5 + (kills(op.field.m[ti], v) ? 6 : 0), { type: 'magic', slot: sl, target: ti }]); }
+    else if (def.target === 'ally') {
+      if (!mine.length) return;
+      const hurt = mine.slice().sort((x, y) => (me.field.m[x].hp / me.field.m[x].maxHp) - (me.field.m[y].hp / me.field.m[y].maxHp))[0];
+      const strong = mine.slice().sort((x, y) => me.field.m[y].atk - me.field.m[x].atk)[0];
+      const ti = /heal|shield|cleanse|swap/.test(mc.effect.kind) ? hurt : strong;
+      cands.push([mc.effect.kind === 'empower' ? 2 : 4, { type: 'magic', slot: sl, target: ti, pick: 0 }]);
+    } else cands.push([4, { type: 'magic', slot: sl }]);
+  });
+  // 3) 공격·능력
+  const tgt = targetable(g, 1 - b);
+  for (const f of mine) {
+    const u = me.field.m[f]; if (u.st.stun > 0 || u.st.tired > 0) continue;
+    const atk = effAtk(g, b, u);
+    for (const t of tgt) { const tg = op.field.m[t]; cands.push([(kills(tg, atk) ? 10 + tg.atk : atk * 0.8 + tg.atk * 0.2), { type: 'attack', from: f, target: t }]); }
+    const ab = u.ability;
+    if (ab && !(u.st.silence > 0) && !(ab.uses && (u.used || 0) >= ab.uses)) {
+      const def = META.abilities[ab.kind]; if (!def) continue;
+      const v = ab.value || 0, low = u.hp <= Math.max(2, u.maxHp * 0.35);
+      let base = 6;
+      if (SELF_KILL.has(ab.kind) || (ab.kind === 'sigma')) base = low ? 11 : (lv === 'easy' ? 4 : 1);
+      if (def.target === 'enemy') {
+        const tl = targetable(g, 1 - b, !!ab.free || !!def.free);
+        for (const t of tl) { const tg = op.field.m[t]; cands.push([base + (kills(tg, v) ? 6 : 0) + Math.min(v, tg.hp) * 0.3, { type: 'ability', from: f, target: t, opt: ab.kind === 'sigma' && !low ? 'b' : 'a' }]); }
+      } else if (def.target === 'ally') {
+        const hurt = mine.slice().sort((x, y) => (me.field.m[x].hp / me.field.m[x].maxHp) - (me.field.m[y].hp / me.field.m[y].maxHp))[0];
+        cands.push([base - 1, { type: 'ability', from: f, target: hurt }]);
+      } else cands.push([base + (ab.kind === 'selfdestruct' ? foes.length * 2 - mine.length * 1.5 : 0), { type: 'ability', from: f }]);
+    }
+  }
+  const sorted = cands.map(([sc, a]) => [sc + R() * noisy, a]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+  sorted.push({ type: 'pass' });
+  return sorted;
+}
+// AI 수읽기: 판을 복제해서 행동을 미리 해보고 결과 점수로 고른다
+function aiClone(g) {
+  const c = structuredClone({ ...g, botTimer: null, fx: [], log: [], players: g.players.map(p => ({ name: p.name, bot: !!p.bot, uid: p.uid })) });
+  c.sim = true; return c;
+}
+function aiEval(g, b) {
+  if (g.phase === 'over') return g.winner === b ? 1e4 : g.winner === -1 ? 0 : -1e4;
+  const side = s => s.field.m.reduce((a, m) => a + (m ? m.hp + (m.shield || 0) * 0.8 + m.atk * 1.4 + (m.st.stun ? -2 : 0) + (m.st.poison || 0) * -0.7 + (m.st.burn ? -1 : 0) : 0), 0)
+    + s.reserveM.length * 2.5 + s.field.g.filter(Boolean).length * 1.5 + s.reserveG.length;
+  const me = g.sides[b], op = g.sides[1 - b];
+  return (me.score - op.score) * 28 + side(me) - side(op) + (g.pending.length && g.pending[0].side === 1 - b ? 2 : 0);
+}
+function aiLook(g, b, list) {
+  const lv = g.ai, tries = lv === 'hard' ? 3 : 1, cap = lv === 'hard' ? 40 : 18;
+  const base = aiEval(g, b), scored = [];
+  for (const a of list.slice(0, cap)) {
+    let tot = 0, ok = 0;
+    for (let k = 0; k < tries; k++) {
+      const c = aiClone(g);
+      try { act(c, b, a); ok++; tot += aiEval(c, b); } catch (e) { break; }
+    }
+    if (!ok) continue;
+    let sc = tot / ok - base;
+    if (a.type === 'magic') sc -= 1.2;            // 마법은 아껴 쓰기 (효과가 확실할 때만)
+    if (a.type === 'pass') sc -= 0.5;
+    scored.push([sc + (lv === 'normal' ? Math.random() * 3 : Math.random() * 0.4), a]);
+  }
+  scored.sort((x, y) => y[0] - x[0]);
+  // 무료 행동(마법·배치)은 이득일 때만, 아니면 턴 행동으로
+  const best = scored.filter(([sc, a]) => !(a.type === 'magic' && sc <= 0));
+  return best.map(x => x[1]).concat(list);
+}
+function botTick(g) {
+  if (!g.ai || g.botTimer || g.phase === 'over' || g.phase === 'waiting') return;
+  const b = g.players.findIndex(p => p.bot); if (b < 0) return;
+  const want = aiChoose(g, b); if (!want.length) return;
+  const fast = g.phase === 'draw' || want[0].type === 'reserve' || want[0].type === 'rps';
+  g.botTimer = setTimeout(() => {
+    g.botTimer = null;
+    if (rooms.get(g.code) !== g || g.phase === 'over') return;
+    let list = aiChoose(g, b);
+    if (g.phase === 'battle' && g.ai !== 'easy' && list.length > 1) { try { list = aiLook(g, b, list); } catch (e) { console.error('AI look', e); } }
+    for (const a of list) {
+      try { act(g, b, a); if (process.env.AI_DEBUG) { g.aiStat = g.aiStat || {}; g.aiStat[a.type] = (g.aiStat[a.type] || 0) + 1; if (g.phase === 'over') console.log('AISTAT', g.ai, JSON.stringify(g.aiStat), g.sides.map(x => x.score)); } break; }
+      catch (e) { g.fx = []; if (!(e instanceof Error) || !/^[가-힣]/.test(e.message)) { console.error('AI', e); } }
+    }
+    push(g);
+  }, process.env.AI_FAST ? 4 : fast ? 260 + Math.random() * 200 : 750 + Math.random() * 650);
+}
+
 function uniqIdx(arr, len, n) {
   if (!Array.isArray(arr)) E('선택이 잘못되었습니다');
   const s = [...new Set(arr.map(x => x | 0))].filter(i => i >= 0 && i < len);
@@ -1283,6 +1803,13 @@ function uniqIdx(arr, len, n) {
 }
 const randomEnemies = (g, side, n) => shuffle(alive(g.sides[side])).slice(0, n);
 
+// 놀람: 다음 행동이 50% 확률로 실패 (한 번 판정하면 풀림)
+function frightened(g, u) {
+  if (!u.st.fear) return false;
+  u.st.fear = 0;
+  if (Math.random() < 0.5) { fx(g, { t: 'fail', iid: u.iid }); log(g, `😱 ${nm(u)}이(가) 놀라서 얼어붙었다! (행동 실패)`); return true; }
+  log(g, `${nm(u)}이(가) 놀람을 이겨냈다!`); return false;
+}
 function useAbility(g, p, f, ti) {
   const me = g.sides[p], op = g.sides[1 - p], u = me.field.m[f];
   const ab = u.ability, v = ab.value;
@@ -1322,6 +1849,7 @@ function useAbility(g, p, f, ti) {
       break;
     case 'selfdestruct':
       for (const i of alive(op)) damage(g, src, { side: 1 - p, slot: i }, v, { pierce });
+      { const half = Math.ceil(v / 2); if (half > 0) for (const i of alive(me)) if (i !== f) damage(g, src, { side: p, slot: i }, half, {}); }
       if (self()) { u.hp = 0; kill(g, p, f, { noRevive: true }); }
       break;
     case 'spellbreak': destroyMagic(g, 1 - p, v); break;
@@ -1340,6 +1868,59 @@ function useAbility(g, p, f, ti) {
     case 'vanish': status(g, u, 'stealth', 1); heal(g, u, v); break;
     case 'awaken': u.maxHp += v; heal(g, u, v); fx(g, { t: 'atk', iid: u.iid, v: 0, label: `최대체력+${v}` }); break;
     case 'necro': returnFromGrave(g, p, v, 'monster'); break;
+    case 'chain': {
+      damage(g, src, ts, v, { pierce });
+      let d = v - 1;
+      for (const i of alive(op)) { if (i === ti || d <= 0) continue; fx(g, { t: 'dmg', iid: op.field.m[i].iid, v: 0, label: '⚡' }); damage(g, src, { side: 1 - p, slot: i }, d, { pierce }); d--; }
+      break;
+    }
+    case 'lifeswap': {
+      u.swapped = true;
+      const a1 = u.hp, b1 = t.hp; u.hp = Math.max(1, Math.min(u.maxHp, b1)); t.hp = Math.min(t.maxHp, a1);
+      fx(g, { t: 'status', iid: u.iid, s: 'cleanse' }); fx(g, { t: 'dmg', iid: t.iid, v: Math.max(0, b1 - t.hp) });
+      log(g, `🔄 ${nm(u)} ↔ ${nm(t)} 체력 교환! (${a1}→${u.hp}, ${b1}→${t.hp})`);
+      if (v > 0) { u.shield += v; fx(g, { t: 'shield', iid: u.iid, v }); }
+      if (t.hp <= 0) kill(g, 1 - p, ti, { killer: src });
+      break;
+    }
+    case 'hook': t.st.stealth = false; if (t.shield) { fx(g, { t: 'block', iid: t.iid, v: t.shield, label: '벗겨냄!' }); t.shield = 0; } damage(g, src, ts, v, { pierce }); break;
+    case 'rally': {
+      const slot = me.field.m.findIndex(x => !x), id = me.reserveM.shift();
+      const inst = mkInst(id);
+      if (inst) { me.field.m[slot] = inst; inst.shield += v; log(g, `📯 ${nm(inst)} 긴급 소집!`); fx(g, { t: 'shield', iid: inst.iid, v }); fireTraps(g, 1 - p, 'on_summon', { src: { side: p, slot } }); }
+      break;
+    }
+    case 'gamble':
+      if (Math.random() < 0.5) { log(g, '🪙 앞면! 2배 데미지'); fx(g, { t: 'crit', iid: t.iid }); damage(g, src, ts, v * 2, { pierce }); }
+      else { log(g, '🪙 뒷면… 반동!'); damage(g, null, src, v, { status: 'gamble' }); }
+      break;
+    case 'mirror': u.st.reflect = 1; fx(g, { t: 'status', iid: u.iid, s: 'reflect' }); u.shield += v; fx(g, { t: 'shield', iid: u.iid, v }); log(g, `🪞 ${nm(u)}: 거울 방패!`); break;
+    case 'overload':
+      for (const i of alive(op)) damage(g, src, { side: 1 - p, slot: i }, v, { pierce });
+      if (self()) { u.st.stun = 2; fx(g, { t: 'status', iid: u.iid, s: 'stun' }); log(g, `🔋 ${nm(u)} 과열! 다음 턴 행동 불가`); }
+      break;
+    case 'jumpscare': status(g, t, 'fear', 1); damage(g, src, ts, v, { attack: true, pierce }); break;
+    case 'kamikaze': fx(g, { t: 'attack', iid: u.iid, tiid: t.iid }); damage(g, src, ts, v, { attack: true, pierce }); if (self()) { u.hp = 0; kill(g, p, f, { noRevive: true }); } break;
+    case 'cling': status(g, t, 'cling', v); break;
+    case 'last_stand': {
+      damage(g, src, ts, v, { attack: true, pierce });
+      for (const i of alive(me)) if (i !== f) heal(g, me.field.m[i], ab.value2 || 0);
+      if (self()) { u.hp = 0; kill(g, p, f, { noRevive: true }); }
+      break;
+    }
+    case 'sigma': {
+      if (u.abOpt === 'b') {
+        damage(g, src, ts, Math.max(1, Math.round(v / 4)), { attack: true, pierce });
+        const l = alive(me).map(i => me.field.m[i]).sort((x, y) => x.hp - y.hp)[0];
+        if (l) heal(g, l, ab.value2 || 0);
+        log(g, `${nm(u)}: 시그마의 선택 B (공격 + 회복)`);
+      } else {
+        log(g, `${nm(u)}: 시그마의 선택 A (일격 후 산화)`);
+        damage(g, src, ts, v, { attack: true, pierce });
+        if (self()) { u.hp = 0; kill(g, p, f, { noRevive: true }); }
+      }
+      break;
+    }
   }
   if (ab.kind !== 'vanish' && self()) u.st.stealth = false;
 }
@@ -1370,6 +1951,17 @@ function useMagic(g, p, mc, ti) {
   const t = op.field.m[ti], al = me.field.m[ti], ts = { side: 1 - p, slot: ti };
   switch (ef.kind) {
     case 'damage': damage(g, null, ts, v, { magic: true }); break;
+    case 'chain': {
+      damage(g, null, ts, v, { magic: true }); let d = v - 1;
+      for (const i of alive(op)) { if (i === ti || d <= 0) continue; damage(g, null, { side: 1 - p, slot: i }, d, { magic: true }); d--; }
+      break;
+    }
+    case 'reflect': if (al) { al.st.reflect = 1; fx(g, { t: 'status', iid: al.iid, s: 'reflect' }); log(g, `🪞 ${nm(al)}: 반사 준비`); if (v > 0) { al.shield += v; fx(g, { t: 'shield', iid: al.iid, v }); } } break;
+    case 'bounty': if (t) status(g, t, 'bounty', Math.max(1, v)); break;
+    case 'gamble':
+      if (Math.random() < 0.5) { log(g, '🪙 앞면! 2배 데미지'); damage(g, null, ts, v * 2, { magic: true }); }
+      else { const l = alive(me); log(g, '🪙 뒷면… 반동!'); if (l.length) damage(g, null, { side: p, slot: pick(l) }, v, { magic: true }); }
+      break;
     case 'lightning': for (const i of randomEnemies(g, 1 - p, 2)) damage(g, null, { side: 1 - p, slot: i }, v, { magic: true }); break;
     case 'aoe_damage': for (const i of alive(op)) damage(g, null, { side: 1 - p, slot: i }, v, { magic: true }); break;
     case 'execute':
@@ -1395,9 +1987,29 @@ function useMagic(g, p, mc, ti) {
     case 'grant_stealth': status(g, al, 'stealth', 1); heal(g, al, v); break;
     case 'cleanse': for (const i of alive(me)) { cleanse(me.field.m[i]); fx(g, { t: 'status', iid: me.field.m[i].iid, s: 'cleanse' }); heal(g, me.field.m[i], v); } break;
     case 'revive_random': returnFromGrave(g, p, v); break;
+    case 'heal_lowest': { const l = alive(me).map(i => me.field.m[i]).sort((x, y) => x.hp - y.hp)[0]; if (l) heal(g, l, v); else log(g, '회복할 아군이 없다'); break; }
+    case 'draw_both':
+      for (let k = 0; k < Math.max(1, v); k++) {
+        if (me.deckM.length) { const id = me.deckM.pop(); me.reserveM.push(id); fx(g, { t: 'draw', side: p }); log(g, `몬스터 덱에서 [${cardOf(id) ? cardOf(id).name : '?'}] 뽑음`); }
+        if (me.deckG.length) { const id = me.deckG.pop(); me.reserveG.push(id); fx(g, { t: 'draw', side: p }); log(g, `마법 덱에서 [${cardOf(id) ? cardOf(id).name : '?'}] 뽑음`); }
+      }
+      break;
+    case 'empower': status(g, al, 'emp', v); status(g, al, 'tired', 1); break;
+    case 'cling': status(g, t, 'cling', v); break;
+    case 'swap_in': {
+      if (!me.reserveM.length) { log(g, '예비 몬스터가 없어 교체 실패'); break; }
+      const k = Math.max(0, Math.min(me.reserveM.length - 1, mc.pick | 0));
+      const inId = me.reserveM.splice(k, 1)[0], inst = mkInst(inId); if (!inst) break;
+      me.reserveM.push(al.cardId);
+      fx(g, { t: 'return', side: p, name: nm(al) });
+      me.field.m[ti] = inst; log(g, `🃏 밑장빼기! [${nm(al)}] ↔ [${nm(inst)}]`);
+      if (v) { inst.hp = Math.max(1, inst.hp - v); fx(g, { t: 'dmg', iid: inst.iid, v }); }
+      break;
+    }
     case 'revive_field': {
       const idx = me.grave.map((id, i) => (cardOf(id) && cardOf(id).type === 'monster' ? i : -1)).filter(i => i >= 0);
       if (!idx.length) { log(g, '묘지에 몬스터가 없다…'); break; }
+      if (fireTraps(g, 1 - p, 'on_enemy_revive', {}).negate) { log(g, '부활의 의식이 봉쇄되었다!'); break; }
       const id = me.grave.splice(pick(idx), 1)[0];
       const slot = me.field.m.findIndex(x => !x);
       if (slot < 0) { me.reserveM.push(id); fx(g, { t: 'return', side: p, name: cardOf(id).name }); log(g, `[${cardOf(id).name}] 예비로 부활`); break; }
@@ -1452,8 +2064,8 @@ function act(g, p, a) {
       else {
         const beats = { r: 's', s: 'p', p: 'r' }, w = beats[x] === y ? 0 : 1;
         g.rpsLast = { choices: [x, y], winner: w, n: Date.now() };
-        g.first = w; g.placeOrder = [w, 1 - w]; g.placeIdx = 0; g.phase = 'draw';
-        fx(g, { t: 'phase', phase: 'draw' }); log(g, `${pn(g, w)} 가위바위보 승리 → 선공 & 먼저 배치`);
+        g.first = w; g.placeOrder = [1 - w, w]; g.placeIdx = 0; g.phase = 'draw';
+        fx(g, { t: 'phase', phase: 'draw' }); log(g, `${pn(g, w)} 가위바위보 승리 → 선공 & 상대 배치를 보고 나중에 배치`);
       }
     }
     return;
@@ -1520,6 +2132,8 @@ function act(g, p, a) {
       if (def.target === 'enemy' && !op.field.m[ti]) E('적 몬스터를 골라주세요');
       if (def.target === 'ally' && !me.field.m[ti]) E('아군 몬스터를 골라주세요');
       fx(g, { t: 'magic', iid: mc.iid, name: nm(mc), cardId: mc.cardId, side: p }); log(g, `${pn(g, p)}: 마법 [${nm(mc)}] 사용`);
+      if (def && def.pick && !me.reserveM.length) E('예비 몬스터가 없습니다');
+      mc.pick = a.pick | 0;
       me.field.g[sl] = null; g.magicUsed++;
       const tr = fireTraps(g, 1 - p, 'on_magic', {});
       if (!tr.negate && g.phase === 'battle') useMagic(g, p, mc, ti);
@@ -1530,9 +2144,11 @@ function act(g, p, a) {
       const f = a.from | 0, t = a.target | 0, u = me.field.m[f], tg = op.field.m[t];
       if (!u) E('공격할 몬스터를 골라주세요');
       if (u.st.stun > 0) E('빙결 상태라 행동할 수 없습니다');
+      if (u.st.tired > 0) E('이번 턴엔 행동할 수 없습니다 (교장의 명령)');
       if (!tg) E('공격할 대상이 없습니다');
       if (!targetable(g, 1 - p).includes(t)) E(tg.st.stealth ? '은신 중인 몬스터는 노릴 수 없습니다' : '도발 중인 몬스터를 먼저 공격해야 합니다');
       log(g, `${pn(g, p)}: ${nm(u)} → ${nm(tg)} 공격`);
+      if (frightened(g, u)) { done(g); return; }
       const tr = fireTraps(g, 1 - p, 'on_attacked', { src: { side: p, slot: f }, ally: { side: 1 - p, slot: t } });
       if (tr.negate || g.phase !== 'battle') { if (me.field.m[f] === u) u.st.stealth = false; done(g); return; }
       const times = tv(u, 'double') ? 2 : 1;
@@ -1542,6 +2158,8 @@ function act(g, p, a) {
         damage(g, { side: p, slot: f }, { side: 1 - p, slot: t }, effAtk(g, p, u), { attack: true, pierce: !!tv(u, 'pierce') });
         const sp = tv(u, 'splash');
         if (sp && me.field.m[f] === u) for (const i of alive(op)) if (i !== t) damage(g, { side: p, slot: f }, { side: 1 - p, slot: i }, sp, {});
+        const ab = tv(u, 'adjblast');
+        if (ab && me.field.m[f] === u) for (const j of [t - 1, t + 1]) if (j >= 0 && j < 3 && op.field.m[j]) { fx(g, { t: 'dmg', iid: op.field.m[j].iid, v: 0, label: '폭발!' }); damage(g, { side: p, slot: f }, { side: 1 - p, slot: j }, ab, {}); }
       }
       if (me.field.m[f] === u) u.st.stealth = false;
       done(g); return;
@@ -1551,11 +2169,17 @@ function act(g, p, a) {
       if (!u || !u.ability) E('특수능력이 없습니다');
       if (u.st.stun > 0) E('빙결 상태라 행동할 수 없습니다');
       if (u.st.silence > 0) E('특수능력이 봉인되었습니다');
+      if (u.st.tired > 0) E('이번 턴엔 행동할 수 없습니다 (교장의 명령)');
+      if (u.ability.uses && (u.used || 0) >= u.ability.uses) E(`이 능력은 한 판에 ${u.ability.uses}번까지만 쓸 수 있어요`);
       const def = META.abilities[u.ability.kind], ti = a.target | 0;
       if (def.target === 'enemy') {
         if (!op.field.m[ti]) E('적 몬스터를 골라주세요');
-        if (!targetable(g, 1 - p).includes(ti)) E('그 몬스터는 지금 지정할 수 없습니다 (은신/도발)');
+        if (!targetable(g, 1 - p, !!u.ability.free).includes(ti)) E('그 몬스터는 지금 지정할 수 없습니다 (은신/도발)');
       }
+      if (u.ability.kind === 'rally' && (!me.reserveM.length || !me.field.m.some(x => !x))) E('빈 자리와 예비 몬스터가 있어야 긴급 소집할 수 있어요');
+      if (u.ability.kind === 'lifeswap' && u.swapped) E('생명 교환은 한 판에 1번만 쓸 수 있어요');
+      u.used = (u.used || 0) + 1; u.abOpt = a.opt === 'b' ? 'b' : 'a';
+      if (frightened(g, u)) { done(g); return; }
       if (def.target === 'ally' && !me.field.m[ti]) E('아군 몬스터를 골라주세요');
       fx(g, { t: 'ability', iid: u.iid, name: u.ability.name, cardId: u.cardId });
       log(g, `${pn(g, p)}: ${nm(u)}의 특수능력 [${u.ability.name}]`);
@@ -1568,26 +2192,39 @@ function act(g, p, a) {
   }
 }
 
-function view(g, me) {
+function view(g, me, pi = me) {
   const vr = () => '';
   const mon = (m, side) => (m ? { iid: m.iid, cardId: m.cardId, variant: vr(side, m.cardId), hp: m.hp, maxHp: m.maxHp, atk: m.atk, effAtk: effAtk(g, side, m), shield: m.shield,
-    revived: m.revived, endured: m.endured, traits: m.traits, ability: m.ability, st: m.st } : null);
+    revived: m.revived, endured: m.endured, traits: m.traits, ability: m.ability, st: m.st, used: m.used || 0, half: !!m.half } : null);
   const mag = (m, side) => (!m ? null : m.trap
     ? (side === me ? { iid: m.iid, cardId: m.cardId, variant: vr(side, m.cardId), trap: true, trigger: m.trigger, effect: m.effect } : { iid: m.iid, hidden: true })
     : { iid: m.iid, cardId: m.cardId, variant: vr(side, m.cardId), effect: m.effect });
   return {
-    code: g.code, phase: g.phase, me, first: g.first, turn: g.turn, turnNo: g.turnNo,
+    code: g.code, phase: g.phase, me, first: g.first, turnNo: g.turnNo, mode: g.mode || 'duel',
+    // 2:2: 팀원이 조종하는 턴이면 내 화면에선 '대기' (조작 불가)
+    turn: teamWait(g, me, pi) ? 1 - me : g.turn, teamWait: teamWait(g, me, pi) ? g.players[ctlOf(g, me)].name : '',
+    ctlName: g.mode === 'team' && g.phase === 'battle' && ctlOf(g, g.turn) >= 0 ? g.players[ctlOf(g, g.turn)].name : '',
+    backs: [0, 1].map(sd => backOfSide(g, sd)),
+    tables: [0, 1].map(sd => backOfSide(g, sd, 'table')),
     magicUsed: g.magicUsed, magicLeft: g.phase === 'battle' ? Math.max(0, magicLimit(g) - g.magicUsed) : 0,
-    winner: g.winner, overReason: g.overReason, rewards: g.rewards, rewardDetail: g.rewardDetail ? g.rewardDetail[me] : null,
+    winner: g.winner, overReason: g.overReason,
+    rewards: g.rewards ? (g.mode === 'team' ? [0, 1].map(sd => sd === me ? g.rewards[pi] : (teamOf(g, sd)[0] ? g.rewards[teamOf(g, sd)[0][1]] : 0)) : g.rewards) : null,
+    rewardDetail: g.rewardDetail ? g.rewardDetail[pi] : null,
     pending: g.pending[0] || null, placer: g.phase === 'place' ? g.placeOrder[g.placeIdx] : -1,
     rpsMine: !!g.rps[me], rpsOpp: !!g.rps[1 - me], rpsLast: g.rpsLast,
-    players: g.players.map(p => ({ name: p.name, connected: p.connected, title: (db.users[p.uid] || {}).title || '' })),
+    players: g.mode === 'team' && g.phase !== 'waiting'
+      ? [0, 1].map(sd => ({ name: teamName(g, sd), connected: teamOf(g, sd).some(([pl]) => pl.connected), title: '' }))
+      : g.players.map(p => ({ name: p.name, connected: p.connected, title: (db.users[p.uid] || {}).title || '', team: p.team })),
+    members: g.mode === 'team' ? g.players.map((p, i) => ({ name: p.name, team: p.team, connected: p.connected, me: i === pi })) : null,
+    maxPlayers: g.mode === 'team' ? 4 : 2,
+    ai: g.ai || '', aiToday: g.ai && db.users[g.players[me].uid] ? aiToday(db.users[g.players[me].uid]).coins : 0, aiCap: RULES.AI_DAILY_CAP,
     tourney: g.tourney ? ((db.tourneys || {})[g.tourney.tid] || {}).name || '' : '',
     draw: !!g.draw, drawOffer: g.drawOffer == null ? -1 : g.drawOffer, turnLimit: RULES.TURN_LIMIT,
     sides: g.sides.map((s, i) => ({
       score: s.score, deckM: s.deckM.length, deckG: s.deckG.length, placed: s.placed,
       field: { m: s.field.m.map(m => mon(m, i)), g: s.field.g.map(m => mag(m, i)) },
       targetable: g.phase === 'battle' ? targetable(g, i) : [],
+      targetableFree: g.phase === 'battle' ? targetable(g, i, true) : [],
       grave: s.grave,
       reserveM: i === me ? s.reserveM : s.reserveM.length, reserveG: i === me ? s.reserveG : s.reserveG.length,
       drawnM: i === me ? s.drawnM : s.drawnM.length, drawnG: i === me ? s.drawnG : s.drawnG.length,
@@ -1595,9 +2232,16 @@ function view(g, me) {
     log: g.log.slice(-70),
   };
 }
+function teamWait(g, side, pi) { return g.mode === 'team' && g.phase === 'battle' && !g.pending.length && g.turn === side && ctlOf(g, side) !== pi; }
+function backOfSide(g, side, kind = 'back') {
+  const pl = g.mode === 'team' ? (teamOf(g, side)[0] || [])[0] : g.players[side];
+  return pl && !pl.bot && db.users[pl.uid] ? cosOf(db.users[pl.uid])[kind] : kind === 'back' ? 'back_classic' : 'table_emerald';
+}
+const sideOf = (g, pi) => (g.mode === 'team' ? g.players[pi].team : pi);
 function push(g) {
   const list = g.fx; g.fx = [];
-  g.players.forEach((pl, i) => { const s = pl.sid && io.sockets.sockets.get(pl.sid); if (s) s.emit('game:state', view(g, i), list); });
+  g.players.forEach((pl, i) => { const s = pl.sid && io.sockets.sockets.get(pl.sid); if (s) s.emit('game:state', view(g, sideOf(g, i), i), list); });
+  if (g.ai) botTick(g);
 }
 function notify(uid, msg) {
   try { for (const [, sk] of io.sockets.sockets) if (sk.data.uid === uid) sk.emit('notify', msg); } catch (e) {}
@@ -1608,6 +2252,11 @@ function leaveRoom(uid, socket) {
   const g = rooms.get(code); if (!g) return;
   const p = g.players.findIndex(x => x.uid === uid); if (p < 0) return;
   if (g.phase === 'waiting') { g.players.splice(p, 1); if (!g.players.length && !g.tourney) rooms.delete(code); else push(g); }
+  else if (g.phase !== 'over' && g.mode === 'team') {
+    const side = g.players[p].team; g.players[p].connected = false; log(g, `${g.players[p].name} 님이 나갔습니다`);
+    if (!teamOf(g, side).some(([pl]) => pl.connected)) finish(g, 1 - side, '상대 팀이 나감');
+    push(g);
+  }
   else if (g.phase !== 'over') { g.players[p].connected = false; log(g, `${pn(g, p)} 님이 나갔습니다`); finish(g, 1 - p, '상대가 나감'); push(g); }
 }
 
@@ -1624,37 +2273,79 @@ io.on('connection', socket => {
     const g = rooms.get(code0), p = g.players.findIndex(x => x.uid === uid);
     if (p >= 0) { g.players[p].sid = socket.id; g.players[p].connected = true; clearTimeout(g.players[p].dcTimer); socket.join(code0); setTimeout(() => push(g), 50); }
   }
-  socket.on('room:create', (_, cb) => {
+  socket.on('room:create', (data, cb) => {
     cb = reply(cb);
     const u = db.users[uid];
     if (!deckReady(u)) return cb({ error: `덱에 몬스터·마법 카드가 각각 ${RULES.DECK_MIN}장 이상 필요합니다` });
     leaveRoom(uid, socket);
     const code = newCode(), g = newGame(code);
-    g.players.push({ uid, name: u.name, sid: socket.id, connected: true });
+    if (data && data.mode === 'team') g.mode = 'team';
+    g.players.push({ uid, name: u.name, sid: socket.id, connected: true, team: g.mode === 'team' ? 0 : undefined });
     rooms.set(code, g); userRoom.set(uid, code); socket.join(code);
     cb({ ok: true, code }); push(g);
+  });
+  socket.on('room:ai', (data, cb) => {
+    cb = reply(cb);
+    const u = db.users[uid], lv = ['easy', 'normal', 'hard'].includes(data && data.level) ? data.level : 'normal';
+    if (!deckReady(u)) return cb({ error: `덱에 몬스터·마법 카드가 각각 ${RULES.DECK_MIN}장 이상 필요합니다` });
+    leaveRoom(uid, socket);
+    const code = newCode(), g = newGame(code); g.ai = lv;
+    g.players.push({ uid, name: u.name, sid: socket.id, connected: true });
+    g.players.push({ uid: 'bot:' + code, name: `🤖 AI (${RULES.AI[lv].label})`, bot: true, connected: true, deck: aiDeck(process.env.AI_DECK || lv) });
+    rooms.set(code, g); userRoom.set(uid, code); socket.join(code);
+    cb({ ok: true, code }); startGame(g); push(g);
   });
   socket.on('room:join', (data, cb) => {
     cb = reply(cb);
     const u = db.users[uid], code = String((data && data.code) || '').toUpperCase().trim(), g = rooms.get(code);
     if (!g) return cb({ error: '없는 방 코드입니다' });
     if (g.players.some(x => x.uid === uid)) return cb({ ok: true, code });
+    if (g.ai) return cb({ error: 'AI 대전 방에는 들어갈 수 없어요' });
     if (g.allowed && !g.allowed.includes(uid)) return cb({ error: '토너먼트 대진 선수만 들어올 수 있는 방입니다' });
-    if (g.phase !== 'waiting' || g.players.length >= 2) return cb({ error: '이미 꽉 찬 방입니다' });
+    const MAX = g.mode === 'team' ? 4 : 2;
+    if (g.phase !== 'waiting' || g.players.length >= MAX) return cb({ error: '이미 꽉 찬 방입니다' });
     if (!deckReady(u)) return cb({ error: `덱에 몬스터·마법 카드가 각각 ${RULES.DECK_MIN}장 이상 필요합니다` });
     leaveRoom(uid, socket);
-    g.players.push({ uid, name: u.name, sid: socket.id, connected: true });
+    // 2:2: 인원이 적은 팀으로 (같으면 🔴)
+    const team = g.mode === 'team' ? (g.players.filter(x => x.team === 0).length <= g.players.filter(x => x.team === 1).length ? 0 : 1) : undefined;
+    g.players.push({ uid, name: u.name, sid: socket.id, connected: true, team });
     userRoom.set(uid, code); socket.join(code);
     cb({ ok: true, code });
-    if (g.players.length === 2) startGame(g);
+    if (g.players.length === MAX) startGame(g);
     push(g);
   });
   socket.on('room:leave', (_, cb) => { leaveRoom(uid, socket); reply(cb)({ ok: true }); });
+  // 2:2 대기실에서 팀 바꾸기
+  socket.on('room:team', (_, cb) => {
+    cb = reply(cb);
+    const g = rooms.get(userRoom.get(uid)); if (!g || g.mode !== 'team' || g.phase !== 'waiting') return cb({ error: '팀을 바꿀 수 없어요' });
+    const pl = g.players.find(x => x.uid === uid), to = 1 - pl.team;
+    if (g.players.filter(x => x.team === to).length >= 2) return cb({ error: '그 팀은 꽉 찼어요' });
+    pl.team = to; cb({ ok: true }); push(g);
+  });
+  // 😀 이모트 · 도발 대사
+  socket.on('game:emote', (data, cb) => {
+    cb = reply(cb);
+    const g = rooms.get(userRoom.get(uid)), u = db.users[uid], d = cosDef(String((data && data.id) || ''));
+    if (!g || !d || !['emote', 'taunt'].includes(d.kind)) return cb({ error: '보낼 수 없어요' });
+    if (!cosOwned(u, d.id)) return cb({ error: '아직 없는 이모트예요' });
+    const now = Date.now(); if (now - (socket.data.emoAt || 0) < 2500) return cb({ error: '조금 있다가 보내 주세요' });
+    socket.data.emoAt = now;
+    const pi = g.players.findIndex(x => x.uid === uid), side = sideOf(g, pi);
+    g.players.forEach(pl => { const sk = pl.sid && io.sockets.sockets.get(pl.sid); if (sk) sk.emit('game:emote', { side, name: u.name, id: d.id }); });
+    cb({ ok: true });
+  });
   socket.on('game:act', (a, cb) => {
     cb = reply(cb);
     const g = rooms.get(userRoom.get(uid));
     if (!g) return cb({ error: '참가 중인 게임이 없습니다' });
-    const p = g.players.findIndex(x => x.uid === uid);
+    const pi = g.players.findIndex(x => x.uid === uid);
+    let p = pi;
+    if (g.mode === 'team') {
+      p = g.players[pi].team;
+      const free = a && (a.type === 'surrender' || a.type === 'draw_offer' || a.type === 'draw_decline');
+      if (!free && teamWait(g, p, pi)) return cb({ error: `지금은 팀원 ${g.players[ctlOf(g, p)].name} 님이 조종하는 차례예요` });
+    }
     try { act(g, p, a); cb({ ok: true }); }
     catch (e) { cb({ error: e.message || String(e) }); if (!(e instanceof Error) || !/^[가-힣]/.test(e.message)) console.error(e); g.fx = []; return; }
     push(g);
@@ -1665,7 +2356,12 @@ io.on('connection', socket => {
     if (p < 0 || g.players[p].sid !== socket.id) return;
     g.players[p].connected = false;
     if (g.phase === 'waiting') { leaveRoom(uid, null); return; }
-    if (g.phase !== 'over') {
+    if (g.phase !== 'over' && g.mode === 'team') {
+      const side = g.players[p].team;
+      log(g, `${g.players[p].name} 연결 끊김 — 팀원이 대신 조종합니다`);
+      g.players[p].dcTimer = setTimeout(() => { if (g.phase !== 'over' && !teamOf(g, side).some(([pl]) => pl.connected)) { finish(g, 1 - side, '상대 팀 연결 끊김'); push(g); } }, RULES.RECONNECT_SEC * 1000);
+      push(g);
+    } else if (g.phase !== 'over') {
       log(g, `${pn(g, p)} 연결 끊김 (${RULES.RECONNECT_SEC}초 안에 돌아오지 않으면 패배)`);
       g.players[p].dcTimer = setTimeout(() => { if (!g.players[p].connected && g.phase !== 'over') { finish(g, 1 - p, '상대 연결 끊김'); push(g); } }, RULES.RECONNECT_SEC * 1000);
       push(g);
@@ -1683,6 +2379,8 @@ async function start() {
   if (!db) { seed(); await storage.saveDb(db); console.log('새 DB 생성 (기본 카드 시드)'); }
   db.users = db.users || {}; db.cards = db.cards || {}; db.packs = db.packs || {}; db.starter = db.starter || [];
   if (!db.trapsSeeded) { const n = addSeedTraps(); await storage.saveDb(db); console.log(`함정 카드 ${n}종 추가`); }
+  if (!db.mysticSeeded) { const n = addMysticSet(); await storage.saveDb(db); console.log(`✨ 신비의 확장 ${n}종 추가`); }
+  if (!db.youjaSeeded || db.youjaSeeded !== 2) { const n = addYoujaSet(); db.youjaSeeded = 2; await storage.saveDb(db); console.log(`🍋 유자왕 오리지널 ${n}종 추가`); }
   db.market = db.market || []; db.trades = db.trades || []; db.tourneys = db.tourneys || {};
   for (const c of Object.values(db.cards)) { c.variants = c.variants || []; if (c.serials == null) c.serials = 0; }
   let mig = 0; for (const u of Object.values(db.users)) { const before = (u.prints || []).length; ensurePrints(u); mig += u.prints.length - before; }

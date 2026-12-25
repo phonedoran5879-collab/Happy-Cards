@@ -1,6 +1,6 @@
 // 해피 카드 배경음악 — 전부 WebAudio로 실시간 합성 (음원 파일 없음, 저작권 걱정 없음)
 // 둠(킥) 칫(클랩/하이햇) 둠둠칫! 4/4 일렉트로닉 비트 + 펌핑 베이스 + 슈퍼소 코드 + 아르페지오 + 드롭 멜로디
-import { audio, muted } from './sound.js';
+import { audio, muted, outBus } from './sound.js';
 
 const LS_OFF = 'hc_bgm_off', LS_VOL = 'hc_bgm_vol';
 export let bgmOff = localStorage.getItem(LS_OFF) === '1';
@@ -15,13 +15,13 @@ function setup() {
   if (A) return true;
   try { A = audio(); } catch (e) { return false; }
   comp = A.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
-  comp.connect(A.destination);
+  comp.connect(outBus());
   muffle = A.createBiquadFilter(); muffle.type = 'lowpass'; muffle.frequency.value = 20000; muffle.Q.value = 0.7; muffle.connect(comp);
   out = A.createGain(); out.gain.value = 0; out.connect(muffle);
   duckG = A.createGain(); duckG.connect(out);                     // 킥에 맞춰 출렁이는 사이드체인 버스
   // 리버브 (생성한 잔향)
   rev = A.createConvolver();
-  const len = A.sampleRate * 2.2, ir = A.createBuffer(2, len, A.sampleRate);
+  const len = Math.floor(A.sampleRate * 1.4), ir = A.createBuffer(2, len, A.sampleRate);
   for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
   rev.buffer = ir; const rg = A.createGain(); rg.gain.value = 0.32; rev.connect(rg); rg.connect(out);
   // 딜레이 (점8분)
@@ -47,7 +47,7 @@ function kick(t, v = 1) {
   const c = noiseSrc(t, 0.02), cf = A.createBiquadFilter(), cg = A.createGain(); cf.type = 'highpass'; cf.frequency.value = 2500; env(cg, t, 0.001, 0.25 * v, 0.02);
   c.connect(cf); cf.connect(cg); cg.connect(out);
   // 사이드체인: 킥 칠 때 베이스·코드가 "후웁" 하고 눌렸다 올라옴
-  duckG.gain.cancelScheduledValues(t); duckG.gain.setValueAtTime(0.18, t); duckG.gain.linearRampToValueAtTime(1, t + 0.22);
+  duckG.gain.cancelScheduledValues(t); duckG.gain.setValueAtTime(1, t); duckG.gain.linearRampToValueAtTime(0.22, t + 0.012); duckG.gain.linearRampToValueAtTime(1, t + 0.24);
 }
 function clap(t, v = 0.55) {
   const f = A.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 0.9;
@@ -92,8 +92,8 @@ function bass(t, m, dur, cut = 700, v = 0.22) {
 function stab(t, ms, dur, bright = 1, v = 0.07) {
   const f = A.createBiquadFilter(), g = A.createGain(); f.type = 'lowpass'; f.Q.value = 2;
   f.frequency.setValueAtTime(5500 * bright, t); f.frequency.exponentialRampToValueAtTime(1200 * bright, t + dur);
-  for (const m of ms) for (const det of [-16, -6, 6, 16]) { const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = det; o.connect(f); o.start(t); o.stop(t + dur + 0.05); }
-  env(g, t, 0.004, v, dur); f.connect(g); g.connect(duckG); const r = A.createGain(); r.gain.value = 0.45; g.connect(r); r.connect(rev);
+  for (const m of ms) for (const det of [-11, 11]) { const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = det; o.connect(f); o.start(t); o.stop(t + dur + 0.05); }
+  env(g, t, 0.004, v * 1.35, dur); f.connect(g); g.connect(duckG); const r = A.createGain(); r.gain.value = 0.45; g.connect(r); r.connect(rev);
 }
 function pad(t, ms, dur, v = 0.035) {
   const f = A.createBiquadFilter(), g = A.createGain(); f.type = 'lowpass'; f.frequency.value = 1400;
@@ -212,10 +212,10 @@ function tick() {
   if (!A || !track) return;
   if (A.state !== 'running') { A.resume().catch(() => {}); return; }
   const now = performance.now(), gap = lastTick ? (now - lastTick) / 1000 : 0; lastTick = now;
-  ahead = Math.min(1.5, Math.max(0.35, ahead * 0.995, gap * 1.8));
+  ahead = Math.min(0.9, Math.max(0.3, ahead * 0.995, gap * 1.6));
   const spb = 60 / TRACKS[track].bpm / 4, t = A.currentTime;
   // 늦었으면 박자 칸을 지키면서 건너뜀 (몰아서 한꺼번에 울리지 않음)
-  if (nextT < t) { const miss = Math.ceil((t - nextT) / spb); nextT += miss * spb; step += miss; }
+  if (nextT < t + 0.02) { const miss = Math.ceil((t + 0.02 - nextT) / spb); nextT += miss * spb; step += miss; }
   while (nextT < t + ahead) { try { playStep(nextT, step); } catch (e) { lastErr = String(e); } nextT += spb; step++; }
 }
 // 다른 앱에 갔다 오거나 화면이 꺼졌다 켜지면 오디오를 다시 깨움 (iOS 'interrupted' 포함)
@@ -258,9 +258,9 @@ export function setOpen(open) {
 // 큰 연출 순간 잠깐 음악을 눌러서 효과음이 꽂히게
 export function duck(sec = 0.6, to = 0.25) {
   if (!A || !track) return; const t = A.currentTime, L = level();
-  out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(L * to, t); out.gain.linearRampToValueAtTime(L, t + sec);
+  out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(out.gain.value, t); out.gain.linearRampToValueAtTime(L * to, t + 0.03); out.gain.linearRampToValueAtTime(L, t + sec);
 }
 export function setOff(v) { bgmOff = v; localStorage.setItem(LS_OFF, v ? '1' : '0'); if (v) stop(); else if (want) { setup(); A.resume(); start(want); } }
-export function setVol(v) { bgmVol = v; localStorage.setItem(LS_VOL, String(v)); if (A && track) { out.gain.cancelScheduledValues(A.currentTime); out.gain.setValueAtTime(level(), A.currentTime); } }
+export function setVol(v) { bgmVol = v; localStorage.setItem(LS_VOL, String(v)); if (A && track) { const t = A.currentTime; out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(out.gain.value, t); out.gain.linearRampToValueAtTime(level(), t + 0.05); } }
 export function refresh() { if (muted || bgmOff) stop(); else if (want && !track) { setup(); A.resume(); start(want); } }
 export const _dbg = () => ({ lastErr, step, track, want, timer: !!timer, state: A && A.state, gain: out && +out.gain.value.toFixed(3), muff: muffle && Math.round(muffle.frequency.value), bgmOff, muted, vol: bgmVol });

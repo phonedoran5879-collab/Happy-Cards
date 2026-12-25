@@ -44,9 +44,13 @@
       <div class="logo-sub">3D TCG 온라인 대전</div>
       <button class="mbtn gold" id="m-battle">⚔ 대전하기</button>
       <button class="mbtn" id="m-shop">🎁 카드팩 뽑기</button>
-      <button class="mbtn" id="m-coll">📚 컬렉션 · 덱 편집</button>
       <div class="mrow">
-        <button class="mbtn half" id="m-market">🏪 거래소 · 거래</button>
+        <button class="mbtn half" id="m-coll">📚 컬렉션</button>
+        <button class="mbtn half" id="m-deck">🃏 덱 편집</button>
+      </div>
+      <button class="mbtn" id="m-cos">🎨 꾸미기 상점 <small class="dim">카드 뒷면 · 테이블 · 이모트</small></button>
+      <div class="mrow">
+        <button class="mbtn half" id="m-market">🏪 거래소 · 경매</button>
         <button class="mbtn half" id="m-tour">🏆 토너먼트</button>
       </div>
       <button class="mbtn" id="m-ach">🎖️ 출석 · 업적 · 칭호 <i class="dot hidden" id="ach-dot"></i></button>
@@ -63,8 +67,18 @@
     <div class="panel lobby-box">
       <h2 class="px">⚔ 대전하기</h2>
       <p class="dim">방을 만들고 코드를 친구에게 알려주거나, 친구의 코드를 입력하세요.</p>
-      <button class="gold big" id="lb-create">방 만들기</button>
+      <div class="row"><button class="gold big grow" id="lb-create">⚔ 1:1 방 만들기</button><button class="danger big grow" id="lb-team">👥 2:2 팀 방 만들기</button></div>
+      <p class="dim small" style="margin:0">2:2 팀전: 4명이 2팀으로 — 팀원끼리 덱을 합치고, 우리 팀 턴마다 번갈아 조종해요.</p>
       <div class="row"><input id="lb-code" placeholder="방 코드 (예: AB12C)" maxlength="5" class="grow code-in"><button id="lb-join">참가</button></div>
+      <div class="ai-box">
+        <h3 class="px">🤖 혼자 하기 — AI 대전</h3>
+        <p class="dim small">사람과 싸울 때보다 보상은 적지만 혼자서도 골드를 벌 수 있어요. (6턴 이상 싸워야 보상 · 하루 2500골드 넘으면 20%만)</p>
+        <div class="row ai-row">
+          <button class="teal" data-ai="easy">🌱 쉬움<small>승리 60</small></button>
+          <button class="gold" data-ai="normal">⚔ 보통<small>승리 110</small></button>
+          <button class="danger" data-ai="hard">🔥 어려움<small>승리 180</small></button>
+        </div>
+      </div>
       <button class="ghost" id="lb-back">← 뒤로</button>
     </div>
   </section>
@@ -76,7 +90,8 @@
       <div class="room-code px" id="rm-code"></div>
       <button class="ghost sm" id="rm-copy">코드 복사</button>
       <div id="rm-players"></div>
-      <div class="dim">상대가 들어오면 바로 시작합니다…</div>
+      <div class="dim" id="rm-wait">상대가 들어오면 바로 시작합니다…</div>
+      <button class="ghost sm hidden" id="rm-swap">🔄 팀 바꾸기</button>
       <button class="danger" id="rm-leave">나가기</button>
     </div>
   </section>
@@ -92,11 +107,21 @@
   <!-- 컬렉션 / 덱 -->
   <section id="scr-coll" class="screen">
     <div class="page panel">
-      <div class="page-h"><h2 class="px">📚 컬렉션 · 덱</h2>
+      <div class="book-tabs" id="cl-mode"><button data-m="coll" class="on">📚 컬렉션</button><button data-m="deck">🃏 덱 편집</button></div>
+      <div class="page-h"><h2 class="px" id="cl-title">📚 컬렉션</h2>
+        <input id="cl-q" class="cl-q" placeholder="🔍 카드 이름">
         <div class="tabs" id="cl-filter"><button data-f="all" class="on">전체</button><button data-f="monster">몬스터</button><button data-f="magic">마법</button><button data-f="trap">함정</button><button data-f="special">✦ 특별</button></div>
         <button class="ghost" data-back>← 메뉴</button></div>
-      <div class="page-b split">
-        <div class="split-l"><div class="dim small">카드를 클릭하면 덱에 추가 · 우클릭(길게 누르기)으로 자세히 보기</div><div id="cl-grid" class="grid"></div></div>
+      <div class="page-b" id="cl-view-coll">
+        <div id="cv-stats" class="cv-stats"></div>
+        <div id="cv-sets" class="cv-sets"></div>
+        <div class="row cv-tools"><label class="small"><input type="checkbox" id="cv-missing" checked> 아직 없는 카드도 보기</label>
+          <select id="cv-sort"><option value="rar">희귀도순</option><option value="name">이름순</option><option value="mast">숙련도순</option><option value="cnt">보유 수순</option><option value="new">최근 획득순</option></select>
+          <span class="dim small">카드를 클릭하면 자세히 볼 수 있어요</span></div>
+        <div id="cv-grid" class="grid cv-grid"></div>
+      </div>
+      <div class="page-b split hidden" id="cl-view-deck">
+        <div class="split-l"><div class="dim small">카드를 클릭하면 덱에 추가 · 🔍 또는 우클릭(길게 누르기)으로 자세히 보기</div><div id="cl-grid" class="grid"></div></div>
         <div class="split-r deck-panel">
           <h3>내 덱</h3>
           <div class="deck-sec"><div class="deck-t">몬스터 <span id="dk-mc"></span></div><div id="dk-m" class="deck-list"></div></div>
@@ -109,11 +134,21 @@
     </div>
   </section>
 
+  <!-- 꾸미기 상점 -->
+  <section id="scr-cos" class="screen">
+    <div class="page panel">
+      <div class="page-h"><h2 class="px">🎨 꾸미기 상점</h2>
+        <div class="tabs" id="cos-tabs"><button data-k="back" class="on">🂠 카드 뒷면</button><button data-k="table">🟩 테이블</button><button data-k="emote">😀 이모트</button><button data-k="taunt">💬 도발 대사</button></div>
+        <span class="coins cos-coins"></span><button class="ghost" data-back>← 메뉴</button></div>
+      <div class="page-b"><div id="cos-grid" class="cos-grid"></div></div>
+    </div>
+  </section>
+
   <!-- 거래소 -->
   <section id="scr-market" class="screen">
     <div class="page panel">
       <div class="page-h"><h2 class="px">🏪 거래소</h2>
-        <div class="tabs" id="mk-tabs"><button data-t="buy" class="on">구매</button><button data-t="sell">내 판매</button><button data-t="trade">🤝 1:1 거래</button><button data-t="players">👥 바인더 구경</button></div>
+        <div class="tabs" id="mk-tabs"><button data-t="buy" class="on">구매</button><button data-t="sell">내 판매</button><button data-t="auc">🔨 경매</button><button data-t="trade">🤝 1:1 거래</button><button data-t="players">👥 바인더 구경</button></div>
         <span class="coins mk-coins"></span><button class="ghost" data-back>← 메뉴</button></div>
       <div class="page-b" id="mk-body"></div>
     </div>
@@ -160,15 +195,20 @@
       <button id="b-rules" class="ghost sm">❔ 규칙</button>
       <button id="b-bgm2" class="ghost sm" title="배경음악">🎵</button>
       <button id="b-mute2" class="ghost sm">🔊</button>
+      <button id="b-emote" class="ghost sm" title="이모트 · 도발 대사">😀 이모트</button>
       <button id="b-draw" class="ghost sm">🤝 무승부 제안</button>
       <button id="b-surr" class="danger sm">🏳 항복</button>
     </div>
     <div id="log-panel" class="hud-i panel hidden"></div>
     <div id="big-banner" class="px"></div>
     <div id="fx-layer"></div>
+    <div id="emote-wheel" class="panel hidden"></div>
+    <div id="emo-me" class="emo-bubble me hidden"></div><div id="emo-op" class="emo-bubble op hidden"></div>
+    <div id="team-ctl" class="hidden"></div>
     <div id="draw-ask" class="hidden"></div>
     <div id="hover-card" class="hidden"></div>
     <div id="over-panel" class="hud-i panel hidden"></div>
+    <div id="over-back" class="hidden"><button class="gold" id="ob-lobby">🏠 로비로</button><button class="ghost" id="ob-result">📋 결과 보기</button></div>
   </section>
 
   <!-- 카드 상세 뷰어 -->

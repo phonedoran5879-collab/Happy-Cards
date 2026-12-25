@@ -16,9 +16,11 @@ export const PATTERN_NAMES = {
   rainbow: '풀 레인보우', galaxy: '갤럭시', sparkle: '글리터', lines: '사선 포일', vlines: '세로 포일', cracked: '크랙 아이스',
   sunburst: '선버스트', waves: '웨이브', checker: '체커', pixel: '픽셀', hex: '벌집', stars: '별무리', hearts: '하트',
   rings: '동심원', scales: '비늘', diamonds: '다이아', confetti: '컨페티', aurora: '오로라 커튼', zigzag: '지그재그',
-  dots: '하프톤 도트', custom: '✚ 직접 업로드',
+  dots: '하프톤 도트', lattice: '격자 세공', petals: '꽃잎 흩날림', lightning: '번개', circuit: '회로', feathers: '깃털',
+  swirl: '소용돌이', shards: '프리즘 조각', bubbles: '비눗방울', nova: '노바 폭발', weave: '직조', custom: '✚ 직접 업로드',
 };
-export const PALETTE_NAMES = { rainbow: '무지개', gold: '골드', silver: '실버', aurora: '오로라', fire: '파이어', ice: '아이스', pink: '핑크', emerald: '에메랄드' };
+export const PALETTE_NAMES = { rainbow: '무지개', gold: '골드', silver: '실버', aurora: '오로라', fire: '파이어', ice: '아이스', pink: '핑크', emerald: '에메랄드',
+  sunset: '선셋', ocean: '오션', toxic: '톡식', royal: '로열', candy: '캔디', prism: '파스텔 프리즘', blood: '블러드', mono: '모노크롬' };
 export const AREA_NAMES = { all: '카드 전체', art: '일러스트만', frame: '테두리·글상자만' };
 export const PALETTE_STOPS = {
   rainbow: ['#ff3b3b', '#ffb03b', '#f7ff3b', '#3bff6e', '#3bd8ff', '#6b3bff', '#ff3bd5', '#ff3b3b'],
@@ -29,6 +31,14 @@ export const PALETTE_STOPS = {
   ice: ['#c8f4ff', '#5fd0ff', '#ffffff', '#8fb8ff', '#c8f4ff'],
   pink: ['#ff7ab6', '#ffd1e8', '#ff4f9a', '#ffc2f0', '#ff7ab6'],
   emerald: ['#0f8a4a', '#55ffa8', '#d6ffe9', '#1fbf6a', '#0f8a4a'],
+  sunset: ['#ff5e62', '#ff9966', '#ffd86b', '#ff6a88', '#ff5e62'],
+  ocean: ['#00c6ff', '#0072ff', '#7af0ff', '#0050aa', '#00c6ff'],
+  toxic: ['#a8ff00', '#20ff70', '#e8ff5a', '#00c060', '#a8ff00'],
+  royal: ['#5a1aff', '#ffd75e', '#9a5aff', '#fff0b0', '#5a1aff'],
+  candy: ['#ff9ad5', '#9ae6ff', '#fff59a', '#c09aff', '#ff9ad5'],
+  prism: ['#ffb3ba', '#ffdfba', '#ffffba', '#baffc9', '#bae1ff', '#e0baff', '#ffb3ba'],
+  blood: ['#5a0000', '#ff1a1a', '#ff8a8a', '#8a0000', '#5a0000'],
+  mono: ['#202020', '#ffffff', '#7a7a7a', '#ffffff', '#202020'],
 };
 export const paletteCss = n => `linear-gradient(115deg,${(PALETTE_STOPS[n] || PALETTE_STOPS.rainbow).join(',')})`;
 export function palCanvas(n) {
@@ -55,18 +65,21 @@ export function loadImg(src) {
   return p;
 }
 
-const fill = (d, v) => d.replace(/\{v\}/g, v);
+const fill = (d, v, v2) => d.replace(/\{v\}/g, v).replace(/\{v2\}/g, v2 != null ? v2 : '?').replace(/\{v4\}/g, Math.max(1, Math.round(v / 4))).replace(/\{vh\}/g, Math.ceil(v / 2));
 export function describe(card) {
   const M = state.META, out = [];
   if (!M || !card) return out;
   if (card.type === 'monster') {
     for (const t of card.traits || []) {
       const d = M.traits[t.kind]; if (!d) continue;
-      out.push({ i: d.icon, h: `${d.label}${d.novalue ? '' : ' ' + t.value + (d.unit || '')}`, d: fill(d.desc, t.value), c: '#8fd0ff', tag: '특성' });
+      out.push({ i: d.icon, h: `${d.label}${d.novalue ? '' : ' ' + t.value + (d.unit || '')}`, d: fill(d.desc, t.value, t.value2 != null ? t.value2 : d.v2def), c: '#8fd0ff', tag: '특성' });
     }
     if (card.ability) {
       const d = M.abilities[card.ability.kind];
-      if (d) out.push({ i: d.icon, h: card.ability.name, d: fill(d.desc, card.ability.value), c: '#ffcf6b', tag: '능력' });
+      if (d) {
+        const ab = card.ability, extra = [ab.uses ? `한 판에 ${ab.uses}번` : '', ab.free && !d.free ? '도발·은신 무시' : ''].filter(Boolean).join(' · ');
+        out.push({ i: d.icon, h: card.ability.name, d: fill(d.desc, ab.value, ab.value2 != null ? ab.value2 : d.v2def) + (extra ? ` (${extra})` : ''), c: '#ffcf6b', tag: '능력' });
+      }
     }
     if (!out.length) out.push({ i: '•', h: '일반 몬스터', d: '특성과 특수능력이 없는 몬스터', c: '#ccc' });
   } else if (card.type === 'trap') {
@@ -90,6 +103,12 @@ export function statusList(inst) {
   if (st.stun) o.push({ k: 'stun', i: '❄️', v: '', c: '#9fe6ff', l: '빙결 (행동 불가)' });
   if (st.silence) o.push({ k: 'silence', i: '🔇', v: st.silence, c: '#c9a8ff', l: `봉인 ${st.silence}턴` });
   if (st.vuln) o.push({ k: 'vuln', i: '🎯', v: st.vuln, c: '#ff7a7a', l: `표식 +${st.vuln}` });
+  if (st.fear) o.push({ k: 'fear', i: '😱', v: '', c: '#ffd36b', l: '놀람 (다음 행동 50% 실패)' });
+  if (st.clingT) o.push({ k: 'cling', i: '🍋', v: st.cling, c: '#ffe14a', l: `들러붙음 ${st.cling} (${st.clingT}턴)` });
+  if (st.empT) o.push({ k: 'emp', i: '📢', v: st.emp, c: '#ffb36b', l: `강화 공격력 +${st.emp}` });
+  if (st.tired) o.push({ k: 'tired', i: '💤', v: '', c: '#aab', l: '이번 턴 행동 불가' });
+  if (st.reflect) o.push({ k: 'reflect', i: '🪞', v: '', c: '#bfe3ff', l: '반사 (다음 공격·능력 1번 되돌림)' });
+  if (st.bounty) o.push({ k: 'bounty', i: '💰', v: st.bounty, c: '#ffd75e', l: `현상금 — 쓰러뜨린 쪽 예비 카드 +${st.bounty}` });
   if (st.taunt || (inst.traits || []).some(t => t.kind === 'taunt')) o.push({ k: 'taunt', i: '📣', v: '', c: '#ffd34d', l: '도발' });
   if (st.stealth) o.push({ k: 'stealth', i: '👁️', v: '', c: '#bbb', l: '은신' });
   return o;
@@ -181,6 +200,79 @@ function grainCanvas() {
   }
   g.putImageData(id, 0, 0); _grain = c; return c;
 }
+// 헤어라인 브러시 금속 결 (한 번만 만들어 재사용)
+let _brush = null;
+function brushCanvas() {
+  if (_brush) return _brush;
+  const c = document.createElement('canvas'); c.width = CW * 2; c.height = CH * 2; const g = c.getContext('2d');
+  g.fillStyle = '#808080'; g.fillRect(0, 0, c.width, c.height);
+  let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2600; i++) {
+    const y = r() * c.height, l = 30 + r() * 220, x = r() * c.width - l / 2, v = r() > 0.5 ? 255 : 0;
+    g.strokeStyle = `rgba(${v},${v},${v},${0.04 + r() * 0.1})`; g.lineWidth = 0.6 + r() * 0.8;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y + (r() - 0.5) * 2); g.stroke();
+  }
+  _brush = c; return c;
+}
+// 프레임 각인 무늬
+function engrave(g, kind) {
+  if (kind === 'none') return;
+  g.save(); g.globalAlpha = 0.2; g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineWidth = 0.6;
+  let seed = 11; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  if (kind === 'hex') { const s = 7, hh = s * 1.732; for (let row = 0; row < CH / hh * 2 + 2; row++) for (let col = 0; col < CW / (s * 1.5) + 2; col++) { const x = col * s * 1.5, y = row * hh + (col % 2 ? hh / 2 : 0); g.beginPath(); for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283; g.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s); } g.closePath(); g.stroke(); } }
+  else if (kind === 'dots') { for (let y = 3; y < CH; y += 5) for (let x = (y / 5) % 2 ? 2.5 : 0; x < CW; x += 5) { g.beginPath(); g.arc(x, y, 0.9, 0, 6.283); g.fill(); } }
+  else if (kind === 'waves') { for (let y = -4; y < CH + 4; y += 5) { g.beginPath(); for (let x = 0; x <= CW; x += 3) g.lineTo(x, y + Math.sin(x * 0.12 + y * 0.3) * 1.8); g.stroke(); } }
+  else if (kind === 'circuit') { g.globalAlpha = 0.3; for (let i = 0; i < 90; i++) { let x = Math.round(r() * CW / 6) * 6, y = Math.round(r() * CH / 6) * 6; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 4; k++) { if (r() > 0.5) x += (r() > 0.5 ? 1 : -1) * 12; else y += (r() > 0.5 ? 1 : -1) * 12; g.lineTo(x, y); } g.stroke(); g.beginPath(); g.arc(x, y, 1.3, 0, 6.283); g.fill(); } }
+  else if (kind === 'scale') { const s = 9; for (let y = 0; y < CH + s; y += s / 2) for (let x = ((y / (s / 2)) % 2) * s / 2 - s; x < CW + s; x += s) { g.beginPath(); g.arc(x, y, s / 2, 0, Math.PI); g.stroke(); } }
+  else if (kind === 'shards') { g.globalAlpha = 0.22; for (let i = 0; i < 70; i++) { const x = r() * CW, y = r() * CH, a = r() * 6.283, l = 6 + r() * 16; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.lineTo(x + Math.cos(a + 0.6) * l * 0.6, y + Math.sin(a + 0.6) * l * 0.6); g.closePath(); g.globalAlpha = 0.08 + r() * 0.2; g.fill(); } }
+  else if (kind === 'carbon') { g.globalAlpha = 0.16; for (let y = 0; y < CH; y += 4) for (let x = 0; x < CW; x += 4) { if (((x + y) / 4) % 2) g.fillRect(x, y, 4, 2); else g.fillRect(x, y + 2, 2, 2); } }
+  else if (kind === 'vine') { g.lineWidth = 0.8; for (let y = 6; y < CH; y += 22) { g.beginPath(); for (let x = 0; x <= CW; x += 2) g.lineTo(x, y + Math.sin(x * 0.18) * 4); g.stroke(); for (let x = 6; x < CW; x += 14) { g.beginPath(); g.ellipse(x, y + Math.sin(x * 0.18) * 4 - 3, 2.6, 1.2, 0.6, 0, 6.283); g.fill(); } } }
+  else if (kind === 'stars') { g.globalAlpha = 0.5; for (let i = 0; i < 160; i++) { const x = r() * CW, y = r() * CH, s = r() < 0.9 ? 0.5 : 1.6; g.beginPath(); g.arc(x, y, s, 0, 6.283); g.globalAlpha = 0.2 + r() * 0.6; g.fill(); } }
+  else if (kind === 'petal') { for (let i = 0; i < 60; i++) { const x = r() * CW, y = r() * CH; g.save(); g.translate(x, y); g.rotate(r() * 6.283); g.beginPath(); g.ellipse(0, 0, 3, 1.5, 0, 0, 6.283); g.globalAlpha = 0.12 + r() * 0.2; g.fill(); g.restore(); } }
+  else { for (let i = -CH; i < CW + CH; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i - CH * 0.6, CH); g.stroke(); } }
+  g.restore();
+}
+// ── 카드 뒷면 (꾸미기 상점) ──
+const backCache = new Map();
+export function drawBack(def, W = 256, H = 358) {
+  const k = (def ? def.id : 'x') + W;
+  if (backCache.has(k)) return backCache.get(k);
+  const d = def || { c1: '#6a1f1f', c2: '#2a0a0a', c3: '#e8c070', motif: 'classic' };
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), s = W / 256;
+  g.scale(s, s); const w = 256, h = 358, cx = 128, cy = 179;
+  const gr = g.createRadialGradient(cx, cy * 0.9, 10, cx, cy, 240); gr.addColorStop(0, shade(d.c1, 0.15)); gr.addColorStop(0.6, d.c1); gr.addColorStop(1, d.c2);
+  rr(g, 0, 0, w, h, 14); g.fillStyle = gr; g.fill();
+  let seed = 3; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  g.save(); rr(g, 0, 0, w, h, 14); g.clip();
+  const A = (a) => { const hx = d.c3.replace('#', ''); const n = parseInt(hx.length === 3 ? hx.split('').map(x => x + x).join('') : hx, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+  const m = d.motif;
+  if (m === 'galaxy') { for (let i = 0; i < 6; i++) { const x = r() * w, y = r() * h, rad = 40 + r() * 120, q = g.createRadialGradient(x, y, 0, x, y, rad); q.addColorStop(0, A(0.22)); q.addColorStop(1, A(0)); g.fillStyle = q; g.fillRect(0, 0, w, h); } for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(255,255,255,${0.3 + r() * 0.7})`; g.fillRect(r() * w, r() * h, r() < 0.92 ? 1 : 2, r() < 0.92 ? 1 : 2); } }
+  else if (m === 'sakura') { for (let i = 0; i < 46; i++) { g.save(); g.translate(r() * w, r() * h); g.rotate(r() * 6.28); g.fillStyle = A(0.25 + r() * 0.4); for (let k = 0; k < 5; k++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, -5, 3, 5.5, 0, 0, 6.28); g.fill(); } g.restore(); } }
+  else if (m === 'neon') { g.strokeStyle = A(0.35); g.lineWidth = 1; for (let x = 0; x <= w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y <= h; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } g.shadowColor = d.c3; g.shadowBlur = 14; g.strokeStyle = A(0.95); g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy - 70); g.lineTo(cx + 60, cy); g.lineTo(cx, cy + 70); g.lineTo(cx - 60, cy); g.closePath(); g.stroke(); g.shadowBlur = 0; }
+  else if (m === 'lava') { g.strokeStyle = A(0.8); g.shadowColor = d.c3; g.shadowBlur = 8; for (let i = 0; i < 28; i++) { let x = r() * w, y = r() * h; g.lineWidth = 0.6 + r() * 1.6; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 40; y += (r() - 0.5) * 40; g.lineTo(x, y); } g.stroke(); } g.shadowBlur = 0; }
+  else if (m === 'ice') { g.strokeStyle = A(0.5); g.lineWidth = 1.2; for (let i = 0; i < 14; i++) { const x = r() * w, y = r() * h, s2 = 8 + r() * 18; for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * s2, y + Math.sin(a) * s2); g.stroke(); } } }
+  else if (m === 'dragon') { g.strokeStyle = A(0.3); g.lineWidth = 1; const sc = 14; for (let y = 0; y < h + sc; y += sc / 2) for (let x = ((y / (sc / 2)) % 2) * sc / 2 - sc; x < w + sc; x += sc) { g.beginPath(); g.arc(x, y, sc / 2, 0, Math.PI); g.stroke(); } }
+  else if (m === 'gold') { for (let i = 0; i < 48; i++) { g.rotate(0); g.save(); g.translate(cx, cy); g.rotate(i / 48 * 6.283); g.fillStyle = A(i % 2 ? 0.12 : 0.28); g.beginPath(); g.moveTo(0, 0); g.lineTo(-9, -260); g.lineTo(9, -260); g.fill(); g.restore(); } }
+  else if (m === 'youja') { for (let i = 0; i < 26; i++) { const x = r() * w, y = r() * h, rad = 6 + r() * 12; g.fillStyle = A(0.2 + r() * 0.2); g.beginPath(); g.arc(x, y, rad, 0, 6.283); g.fill(); g.strokeStyle = A(0.4); g.lineWidth = 0.8; for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * rad * 0.85, y + Math.sin(a) * rad * 0.85); g.stroke(); } } }
+  else if (m === 'crest') { g.fillStyle = A(0.08); for (let y = 0; y < h; y += 24) for (let x = (y / 24) % 2 ? 12 : 0; x < w; x += 24) { g.beginPath(); g.moveTo(x, y - 8); g.lineTo(x + 8, y); g.lineTo(x, y + 8); g.lineTo(x - 8, y); g.fill(); } }
+  else { g.strokeStyle = A(0.14); g.lineWidth = 1; for (let i = -h; i < w + h; i += 12) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + h, h); g.stroke(); g.beginPath(); g.moveTo(i, h); g.lineTo(i + h, 0); g.stroke(); } }
+  g.globalCompositeOperation = 'overlay'; g.globalAlpha = 0.35; g.drawImage(brushCanvas(), 0, 0, w, h); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  const vg = g.createRadialGradient(cx, cy, 60, cx, cy, 230); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.5)'); g.fillStyle = vg; g.fillRect(0, 0, w, h);
+  g.restore();
+  // 금박 테두리 + 중앙 문장
+  const fg = g.createLinearGradient(0, 0, w, h); fg.addColorStop(0, shade(d.c3, 0.3)); fg.addColorStop(0.5, d.c3); fg.addColorStop(1, shade(d.c3, -0.35));
+  rr(g, 6, 6, w - 12, h - 12, 10); g.strokeStyle = fg; g.lineWidth = 6; g.stroke();
+  rr(g, 17, 17, w - 34, h - 34, 6); g.strokeStyle = A(0.55); g.lineWidth = 1.5; g.stroke();
+  for (const [x, y] of [[17, 17], [w - 17, 17], [17, h - 17], [w - 17, h - 17]]) { g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = fg; g.fillRect(-5, -5, 10, 10); g.restore(); }
+  g.save(); g.translate(cx, cy);
+  const eg = g.createRadialGradient(-14, -14, 4, 0, 0, 62); eg.addColorStop(0, shade(d.c3, 0.4)); eg.addColorStop(0.6, d.c3); eg.addColorStop(1, shade(d.c3, -0.5));
+  g.beginPath(); g.arc(0, 0, 58, 0, 6.283); g.fillStyle = 'rgba(0,0,0,.35)'; g.fill(); g.lineWidth = 4; g.strokeStyle = eg; g.stroke();
+  g.beginPath(); g.arc(0, 0, 49, 0, 6.283); g.lineWidth = 1.2; g.strokeStyle = A(0.6); g.stroke();
+  g.fillStyle = eg; g.font = `900 30px Pretendard, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6;
+  g.fillText(m === 'youja' ? '🍋' : 'HC', 0, 1); g.restore();
+  g.font = `800 13px Pretendard, sans-serif`; g.textAlign = 'center'; g.fillStyle = A(0.85); g.fillText('HAPPY CARD', cx, h - 34);
+  backCache.set(k, c); return c;
+}
 // 금속 테두리 띠 위의 덩굴 문양 (일러스트를 가리지 않음)
 function filigree(g, R, rank) {
   const col = rank >= 4 ? 'rgba(255,235,255,.8)' : rank >= 3 ? 'rgba(255,240,190,.85)' : 'rgba(235,215,255,.75)';
@@ -239,10 +331,31 @@ export const FRAMES = {
   rainbow: ['#ff4a6a', '#ffb34a', '#fff04a', '#4aff8a', '#4ac8ff', '#a04aff', '#ff4a6a'],
   sakura: ['#ff9ac0', '#ffe0ec', '#ff7aa8', '#fff0f6', '#ff8ab4', '#ffd0e2'],
   royal: ['#2a0a5a', '#ffd75e', '#4a1a8a', '#ffe9a0', '#2a0a5a', '#c89a2a'],
+  ruby: ['#4a0010', '#ff4a6a', '#8a0a20', '#ffc0cc', '#5a0015', '#ff2a50'],
+  sapphire: ['#001a4a', '#4a8aff', '#0a2a8a', '#c0dcff', '#001a5a', '#2a6aff'],
+  jade: ['#003a20', '#3aff9a', '#0a6a3a', '#c0ffe0', '#004a2a', '#20d080'],
+  bronze: ['#3a1a05', '#d08a4a', '#6a3a10', '#ffd0a0', '#4a2208', '#b06a2a'],
+  carbon: ['#0a0a0a', '#3a3a3a', '#141414', '#5a5a5a', '#0a0a0a', '#2a2a2a'],
+  prism: ['#ff9ad0', '#9ad0ff', '#d0ff9a', '#ffd09a', '#c09aff', '#9affe0'],
+  ink: ['#0a0a10', '#f0f0f0', '#1a1a20', '#ffffff', '#0a0a10', '#bcbcbc'],
+  frost: ['#9adfff', '#ffffff', '#5ab0e0', '#e0f8ff', '#3a90c0', '#c8f0ff'],
+  inferno: ['#3a0500', '#ff5a00', '#ffd000', '#ff2a00', '#5a0a00', '#ff8a00'],
+  starlight: ['#0a0530', '#8a7aff', '#1a0a50', '#fff0c0', '#0a0530', '#b0a0ff'],
+  circuit: ['#00140a', '#00ff9a', '#003a20', '#9affd0', '#00140a', '#00c070'],
 };
-export const FRAME_NAMES = { '': '기본 (레어도 색)', gold: '황금', silver: '은빛', obsidian: '흑요석', neon: '네온', crystal: '크리스탈', rainbow: '무지개', sakura: '벚꽃', royal: '로열' };
+// 프레임마다 다른 각인 무늬
+export const FRAME_STYLE = { obsidian: 'shards', neon: 'circuit', crystal: 'shards', sakura: 'petal', royal: 'vine', ruby: 'hex', sapphire: 'hex', jade: 'scale',
+  bronze: 'dots', carbon: 'carbon', prism: 'shards', ink: 'waves', frost: 'scale', inferno: 'waves', starlight: 'stars', circuit: 'circuit' };
+export const ENGRAVE_NAMES = { lines: '사선 각인', hex: '벌집', dots: '도트', waves: '물결', circuit: '회로', scale: '비늘', shards: '파편', carbon: '카본 직조', vine: '덩굴', stars: '별빛', petal: '꽃잎', none: '없음' };
+// 맞춤 프레임 → 금속 그라데이션
+function customStops(f) {
+  const a = f.c1 || '#c89a2a', b = f.c2 || '#3a2000', hi = f.c3 || '#fff0c0';
+  return [b, a, shade(a, -0.25), hi, b, a];
+}
+export const FRAME_NAMES = { '': '기본 (레어도 색)', gold: '황금', silver: '은빛', obsidian: '흑요석', neon: '네온', crystal: '크리스탈', rainbow: '무지개', sakura: '벚꽃', royal: '로열',
+  ruby: '루비', sapphire: '사파이어', jade: '비취', bronze: '청동', carbon: '카본', prism: '프리즘', ink: '먹물', frost: '서리', inferno: '업화', starlight: '별빛', circuit: '사이버 회로', custom: '🎨 맞춤 프레임' };
 export const FX_NAMES = { '': '없음', sparkle: '✨ 반짝임', flame: '🔥 불꽃', frost: '❄ 서리', thunder: '⚡ 번개', sakura: '🌸 벚꽃', void: '🌀 공허', gold: '💰 금가루', rainbow: '🌈 무지개빛' };
-export const cardKey = (card, inst) => `${card.id}|${card.v || 0}|${card.frame || ''}|${card.variantName || ''}|${card.set || ''}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}|${inst.st ? JSON.stringify(inst.st) : ''}` : '');
+export const cardKey = (card, inst) => `${card.id}|${card.v || 0}|${card.frame || ''}|${card.frame === 'custom' ? JSON.stringify(card.frameCustom || {}) : ''}|${card.variantName || ''}|${card.set || ''}` + (inst ? `|${inst.hp}|${inst.maxHp}|${inst.effAtk}|${inst.shield}|${inst.st ? JSON.stringify(inst.st) : ''}` : '');
 export function renderCard(card, inst) {
   const k = cardKey(card, inst);
   if (cvCache.has(k)) return cvCache.get(k);
@@ -258,21 +371,29 @@ async function drawCard(card, inst) {
   const c = document.createElement('canvas'); c.width = CW * SC; c.height = CH * SC;
   const g = c.getContext('2d'); g.scale(SC, SC);
   g.imageSmoothingQuality = 'high';
-  const R = RAR[card.rarity] || RAR.N, trap = card.type === 'trap', magic = card.type === 'magic' || trap;
+  const FC = card.frame === 'custom' ? (card.frameCustom || {}) : null;
+  const R0 = RAR[card.rarity] || RAR.N, R = FC && FC.gem ? { ...R0, a: FC.gem, b: shade(FC.gem, -0.5) } : R0, trap = card.type === 'trap', magic = card.type === 'magic' || trap;
   const TC = trap ? { a: '#ff6aa8', b: '#6a0f3a', t: '#ffb3d6' } : { a: '#7ff0d8', b: '#0e6a5c', t: '#9ff7e4' };
 
   // 외곽: 금속 테두리
   const bg = g.createLinearGradient(0, 0, CW, CH);
-  const FR = FRAMES[card.frame];
+  const FR = FC ? customStops(FC) : FRAMES[card.frame];
   if (FR) FR.forEach((s, i, a) => bg.addColorStop(i / (a.length - 1), s));
   else if (card.rarity === 'LR') ['#ff5f8f', '#ffb35f', '#ffef5f', '#5fff9f', '#5fc8ff', '#9f5fff', '#ff5f8f'].forEach((s, i, a) => bg.addColorStop(i / (a.length - 1), s));
   else { bg.addColorStop(0, shade(R.a, 0.35)); bg.addColorStop(0.25, R.b); bg.addColorStop(0.5, shade(R.a, 0.2)); bg.addColorStop(0.75, R.b); bg.addColorStop(1, shade(R.a, 0.1)); }
   rr(g, 0, 0, CW, CH, 13); g.fillStyle = bg; g.fill();
-  // 테두리 각인 무늬
+  // 금속 질감: 헤어라인 브러시 + 프레임별 각인 무늬
   g.save(); rr(g, 0, 0, CW, CH, 13); g.clip();
-  g.globalAlpha = 0.18; g.strokeStyle = '#fff'; g.lineWidth = 0.6;
-  for (let i = -CH; i < CW + CH; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i - CH * 0.6, CH); g.stroke(); }
-  g.globalAlpha = 1; g.restore();
+  g.globalCompositeOperation = 'overlay'; g.globalAlpha = 0.55 * (FC && FC.shine != null ? 0.4 + FC.shine : 1); g.drawImage(brushCanvas(), 0, 0, CW, CH);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  engrave(g, FC ? (FC.pattern || 'lines') : (FRAME_STYLE[card.frame] || 'lines'));
+  g.restore();
+  // 바깥 모서리 베벨 (빛 받는 쪽은 밝게, 반대쪽은 어둡게)
+  { const bv = g.createLinearGradient(0, 0, CW, CH); bv.addColorStop(0, 'rgba(255,255,255,.85)'); bv.addColorStop(0.35, 'rgba(255,255,255,.15)'); bv.addColorStop(0.65, 'rgba(0,0,0,.15)'); bv.addColorStop(1, 'rgba(0,0,0,.6)');
+    rr(g, 2, 2, CW - 4, CH - 4, 11.5); g.strokeStyle = bv; g.lineWidth = 2.2; g.stroke();
+    const bi = g.createLinearGradient(0, 0, CW, CH); bi.addColorStop(0, 'rgba(0,0,0,.55)'); bi.addColorStop(0.5, 'rgba(0,0,0,.1)'); bi.addColorStop(1, 'rgba(255,255,255,.45)');
+    rr(g, 6.2, 6.2, CW - 12.4, CH - 12.4, 9.2); g.strokeStyle = bi; g.lineWidth = 1.4; g.stroke(); }
+  if (FC && FC.glow) { g.save(); g.shadowColor = FC.c3 || '#fff0c0'; g.shadowBlur = 10; rr(g, 7, 7, CW - 14, CH - 14, 9); g.strokeStyle = FC.c3 || '#fff0c0'; g.lineWidth = 1; g.stroke(); g.restore(); }
   // 금속 광택 반사 띠
   g.save(); rr(g, 0, 0, CW, CH, 13); g.clip();
   const sh = g.createLinearGradient(0, 0, CW, CH * 0.6);
@@ -342,6 +463,10 @@ async function drawCard(card, inst) {
     g.fillText(card.emoji || '❔', cx, cy + 6);
     g.shadowBlur = 0; g.shadowOffsetY = 0;
   }
+  // 일러스트 위 유광 코팅 반사
+  { const gl = g.createLinearGradient(ART.x, ART.y, ART.x + ART.w * 0.6, ART.y + ART.h);
+    gl.addColorStop(0, 'rgba(255,255,255,.16)'); gl.addColorStop(0.32, 'rgba(255,255,255,.04)'); gl.addColorStop(0.34, 'rgba(255,255,255,0)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gl; g.fillRect(ART.x, ART.y, ART.w, ART.h); }
   // 안쪽 그림자
   const ish = g.createLinearGradient(0, ART.y, 0, ART.y + 14); ish.addColorStop(0, 'rgba(0,0,0,.45)'); ish.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = ish; g.fillRect(ART.x, ART.y, ART.w, 14);
@@ -476,6 +601,23 @@ async function drawCard(card, inst) {
 
 const urlCache = new WeakMap();
 export function canvasUrl(cv) { if (!urlCache.has(cv)) urlCache.set(cv, cv.toDataURL('image/png')); return urlCache.get(cv); }
+// 비동기 버전: PNG 인코딩을 메인 스레드 밖에서 (카드 뽑을 때 멈칫하는 원인 제거)
+const blobCache = new WeakMap();
+export function canvasUrlAsync(cv) {
+  if (urlCache.has(cv)) return Promise.resolve(urlCache.get(cv));
+  if (!blobCache.has(cv)) blobCache.set(cv, new Promise(res => {
+    if (!cv.toBlob) return res(canvasUrl(cv));
+    cv.toBlob(b => { const u = b ? URL.createObjectURL(b) : cv.toDataURL('image/png'); urlCache.set(cv, u); res(u); }, 'image/png');
+  }));
+  return blobCache.get(cv);
+}
+// 미리 그려두기 (덱 카드를 한가할 때 한 장씩)
+export function prewarm(cards) {
+  const list = cards.filter(Boolean); let i = 0;
+  const idle = window.requestIdleCallback || (f => setTimeout(() => f({ timeRemaining: () => 8 }), 30));
+  const step = () => { if (i >= list.length) return; const c = list[i++]; renderCard(c, null).then(cv => canvasUrlAsync(cv)).finally(() => idle(step)); };
+  idle(step);
+}
 
 /* ---------------- 홀로 마스크 ---------------- */
 function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -583,6 +725,34 @@ const PAT = {
   },
 };
 
+Object.assign(PAT, {
+  lattice(g, w, h) { g.lineWidth = 3; const s = 30; for (let x = -h; x < w + h; x += s) { g.strokeStyle = W2(0.9); g.beginPath(); g.moveTo(x, 0); g.lineTo(x + h * 0.5, h); g.stroke(); g.beginPath(); g.moveTo(x, h); g.lineTo(x + h * 0.5, 0); g.stroke(); }
+    for (let y = 0; y < h; y += s) for (let x = 0; x < w; x += s) { g.fillStyle = W2(0.35); g.beginPath(); g.arc(x, y, 3, 0, 6.283); g.fill(); } },
+  petals(g, w, h, r) { for (let i = 0; i < 160; i++) { g.save(); g.translate(r() * w, r() * h); g.rotate(r() * 6.283); g.fillStyle = W2(0.4 + r() * 0.6); for (let k = 0; k < 5; k++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, -7, 4, 8, 0, 0, 6.283); g.fill(); } g.restore(); } },
+  lightning(g, w, h, r) { g.lineCap = 'round'; for (let i = 0; i < 14; i++) { let x = r() * w, y = 0; g.lineWidth = 2 + r() * 5; g.strokeStyle = W2(0.6 + r() * 0.4); g.beginPath(); g.moveTo(x, y);
+    while (y < h) { x += (r() - 0.5) * 60; y += 15 + r() * 30; g.lineTo(x, y); if (r() < 0.15) { const bx = x, by = y; g.moveTo(bx, by); g.lineTo(bx + (r() - 0.5) * 80, by + 40 + r() * 40); g.moveTo(bx, by); } } g.stroke(); } },
+  circuit(g, w, h, r) { g.lineWidth = 3; for (let i = 0; i < 160; i++) { let x = Math.round(r() * w / 20) * 20, y = Math.round(r() * h / 20) * 20; g.strokeStyle = W2(0.5 + r() * 0.5); g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 5; k++) { if (r() > 0.5) x += (r() > 0.5 ? 1 : -1) * 40; else y += (r() > 0.5 ? 1 : -1) * 40; g.lineTo(x, y); } g.stroke(); g.fillStyle = W2(0.95); g.beginPath(); g.arc(x, y, 5, 0, 6.283); g.fill(); } },
+  feathers(g, w, h, r) { for (let i = 0; i < 40; i++) { g.save(); g.translate(r() * w, r() * h); g.rotate(r() * 6.283); const L = 50 + r() * 60; g.strokeStyle = W2(0.9); g.lineWidth = 2; g.beginPath(); g.moveTo(0, -L / 2); g.lineTo(0, L / 2); g.stroke();
+    g.lineWidth = 1.4; for (let y = -L / 2; y < L / 2; y += 4) { const ww = Math.sin((y / L + 0.5) * Math.PI) * 14; g.strokeStyle = W2(0.3 + r() * 0.5); g.beginPath(); g.moveTo(0, y); g.lineTo(-ww, y + 6); g.moveTo(0, y); g.lineTo(ww, y + 6); g.stroke(); } g.restore(); } },
+  swirl(g, w, h) { lowres(g, w, h, (x, y) => { const dx = x - w / 2, dy = y - h * 0.4, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx); return Math.pow(0.5 + 0.5 * Math.sin(a * 6 + d * 0.05), 3); }); },
+  shards(g, w, h, r) { for (let i = 0; i < 120; i++) { const x = r() * w, y = r() * h, a = r() * 6.283, l = 20 + r() * 70; g.fillStyle = W2(0.15 + r() * 0.8); g.beginPath(); g.moveTo(x, y);
+    g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.lineTo(x + Math.cos(a + 0.5 + r()) * l * 0.7, y + Math.sin(a + 0.5 + r()) * l * 0.7); g.closePath(); g.fill(); } },
+  bubbles(g, w, h, r) { for (let i = 0; i < 90; i++) { const x = r() * w, y = r() * h, rad = 6 + r() * 40; g.lineWidth = 2 + rad * 0.06; g.strokeStyle = W2(0.85); g.beginPath(); g.arc(x, y, rad, 0, 6.283); g.stroke();
+    g.fillStyle = W2(0.9); g.beginPath(); g.arc(x - rad * 0.35, y - rad * 0.35, rad * 0.18, 0, 6.283); g.fill(); } },
+  nova(g, w, h, r) { const cx = w / 2, cy = h * 0.38; for (let i = 0; i < 220; i++) { const a = r() * 6.283, l = 40 + r() * w; g.strokeStyle = W2(0.2 + r() * 0.7); g.lineWidth = 1 + r() * 3; g.beginPath(); g.moveTo(cx + Math.cos(a) * 20, cy + Math.sin(a) * 20); g.lineTo(cx + Math.cos(a) * l, cy + Math.sin(a) * l); g.stroke(); }
+    const q = g.createRadialGradient(cx, cy, 0, cx, cy, 120); q.addColorStop(0, W2(1)); q.addColorStop(1, W2(0)); g.fillStyle = q; g.fillRect(0, 0, w, h); },
+  weave(g, w, h) { const s = 24; for (let y = 0; y < h; y += s) for (let x = 0; x < w; x += s) { const hz = ((x + y) / s) % 2 === 0; const q = hz ? g.createLinearGradient(x, y, x, y + s) : g.createLinearGradient(x, y, x + s, y);
+    q.addColorStop(0, W2(0.2)); q.addColorStop(0.5, W2(0.95)); q.addColorStop(1, W2(0.2)); g.fillStyle = q; g.fillRect(x + 1, y + 1, s - 2, s - 2); } },
+});
+// DOM 카드 홀로용 글리터 텍스처 (CSS 변수로 한 번만)
+try {
+  const gc = document.createElement('canvas'); gc.width = gc.height = 256; const gx = gc.getContext('2d'); let sd = 5; const rr2 = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 900; i++) { const a = rr2(); gx.fillStyle = `rgba(255,255,255,${a * a})`; const s2 = rr2() < 0.94 ? 1 : 2.2; gx.fillRect(rr2() * 256, rr2() * 256, s2, s2); }
+  for (let i = 0; i < 40; i++) { const x = rr2() * 256, y = rr2() * 256, l = 3 + rr2() * 5; gx.strokeStyle = 'rgba(255,255,255,.9)'; gx.lineWidth = 0.8; gx.beginPath(); gx.moveTo(x - l, y); gx.lineTo(x + l, y); gx.moveTo(x, y - l); gx.lineTo(x, y + l); gx.stroke(); }
+  document.documentElement.style.setProperty('--glit', `url(${gc.toDataURL()})`);
+} catch (e) {}
+
 const MW = CW * 2, MH = CH * 2;
 const maskCache = new Map();
 export const maskKey = l => `${l.pattern}|${l.area}|${l.pattern === 'custom' ? l.custom : ''}`;
@@ -641,7 +811,7 @@ export function cardEl(card, { inst = null, back = false, tilt = true, print = n
   const img = document.createElement('img'); img.className = 'base'; img.draggable = false; img.alt = card ? card.name : '';
   front.appendChild(img);
   if (card) {
-    renderCard(card, inst).then(cv => { img.src = canvasUrl(cv); });
+    renderCard(card, inst).then(cv => canvasUrlAsync(cv)).then(u => { img.src = u; });
     for (const l of card.holo || []) {
       const h = document.createElement('div'); h.className = 'holo';
       h.style.backgroundImage = paletteCss(l.palette);

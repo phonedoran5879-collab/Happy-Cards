@@ -8,7 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { bake } from './bake.js';
-import { state as CS, renderCard, cardKey, getMask, palCanvas } from './cards.js';
+import { state as CS, renderCard, cardKey, getMask, palCanvas, drawBack } from './cards.js';
 import { sfx } from './sound.js';
 
 let R, scene, cam, composer, bloom, mode = 'menu', me = 0;
@@ -89,12 +89,14 @@ const ZONES = [ // [x, z, 종류, 라벨] (내 쪽 기준, 상대는 부호 반�
   [-LAY.SIDE_X, LAY.ROW_G, 'g', '마법'], [LAY.SIDE_X, LAY.ROW_G, 'g', '마법'],
   [-LAY.SIDE_X, LAY.ROW_M, 'pile', '묘지'], [LAY.SIDE_X, LAY.ROW_M, 'pile', '덱'],
 ];
-function matTex() {
+let matCols = null;
+function matTex(cols) {
   return canvasTex(MAT_W * MS, MAT_D * MS, (g, w, h) => {
     const P = (x, z) => [(x + MAT_W / 2) * MS, (z + MAT_D / 2) * MS];
     // 바탕: 내 쪽은 청록 벨벳, 상대 쪽은 와인 벨벳
     const bg = g.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#5a1834'); bg.addColorStop(0.46, '#3a1430'); bg.addColorStop(0.54, '#10303e'); bg.addColorStop(1, '#14485a');
+    const C = cols || { op: ['#5a1834', '#3a1430'], me: ['#10303e', '#14485a'] };
+    bg.addColorStop(0, C.op[0]); bg.addColorStop(0.46, C.op[1]); bg.addColorStop(0.54, C.me[1]); bg.addColorStop(1, C.me[0]);
     g.fillStyle = bg; g.fillRect(0, 0, w, h);
     // 벨벳 미세 결
     const r = rnd(9), id = g.getImageData(0, 0, w, h), d = id.data;
@@ -257,12 +259,26 @@ void main(){
   float paper=vn(vUv*vec2(190.,266.))-.5, paper2=vn(vUv*vec2(520.,730.))-.5;
   float diff=.78+.32*max(dot(N,L),0.);
   c*=diff*(1.+paper*.05+paper2*.03);
-  float nh=max(dot(N,Hh),0.);
+  // 종이 결로 미세하게 흔들린 법선 → 코팅 반사가 실물처럼 자글자글
+  vec3 Np=normalize(N+vec3(paper*.06+paper2*.05,0.,paper2*.06-paper*.03));
+  float nh=max(dot(Np,Hh),0.);
   float gloss=(1.-abs(paper2)*.6);
-  c+=vec3(1.,.96,.88)*(pow(nh,140.)*.55+pow(nh,18.)*.05)*gloss;
-  c+=pow(1.-max(dot(N,V),0.),5.)*.12;
-  float a0=texture2D(m0,vUv).a*i0; vec3 h0=texture2D(p0,vec2(fract(t),.5)).rgb; c=mix(c,scr(c,h0),a0*.8);
-  float a1=texture2D(m1,vUv).a*i1; vec3 h1=texture2D(p1,vec2(fract(t*1.31+.37),.5)).rgb; c=mix(c,scr(c,h1),a1*.8);
+  float fres=pow(1.-max(dot(N,V),0.),5.);
+  // 테두리 베벨: 가장자리로 갈수록 살짝 어둡고, 빛 받는 모서리는 반짝
+  vec2 ed=min(vUv,1.-vUv); float bev=smoothstep(0.,.022,min(ed.x,ed.y*1.4));
+  c*=.86+.14*bev;
+  c+=vec3(1.,.96,.88)*(pow(nh,160.)*.6+pow(nh,22.)*.06)*gloss;
+  c+=fres*.14;
+  // 홀로: 팔레트 + 보는 각도에 따라 색이 도는 박막 무지개 + 시점따라 반짝이는 글리터
+  float film=dot(V,vec3(.6,.35,.75))*2.6+vUv.x*1.2-vUv.y*.9+time*.02;
+  vec3 irid=.5+.5*cos(6.2832*(film+vec3(0.,.33,.67)));
+  vec2 gcell=floor(vUv*vec2(150.,210.)); float gr=h21(gcell);
+  float tw=pow(max(0.,sin(gr*80.+V.x*30.+V.z*22.+time*1.2)),28.)*step(.6,gr);
+  float a0=texture2D(m0,vUv).a*i0; vec3 h0=mix(texture2D(p0,vec2(fract(t),.5)).rgb,irid,.28); c=mix(c,scr(c*.9,h0*1.05),a0*.85);
+  float a1=texture2D(m1,vUv).a*i1; vec3 h1=mix(texture2D(p1,vec2(fract(t*1.31+.37),.5)).rgb,irid.gbr,.28); c=mix(c,scr(c*.9,h1*1.05),a1*.85);
+  float ha=clamp(a0+a1,0.,1.);
+  c+=vec3(1.,.98,.92)*tw*ha*1.1;
+  c+=vec3(1.)*pow(nh,60.)*ha*.5;
   vec2 gp=vec2(.5+V.x*.9,.5-V.z*.6+.2);
   float gl=pow(max(0.,1.-length(vUv-gp)*1.4),3.);
   c+=gl*(.06+.35*(i0+i1));
@@ -375,6 +391,8 @@ function buildMaterials() {
   M.wax = new THREE.MeshStandardMaterial({ color: '#f4ead8', roughness: 0.6 });
   const edgeT = canvasTex(64, 16, (g, w, h) => { g.fillStyle = '#d9cbb0'; g.fillRect(0, 0, w, h); g.fillStyle = '#2a2420'; g.fillRect(0, 6, w, 4); g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(0, 2, w, 1); g.fillRect(0, 13, w, 1); });
   const edge = new THREE.MeshStandardMaterial({ map: edgeT, roughness: 0.55, metalness: 0.05 });
+  // UR·LR: 카드 옆면 금박 (실물 프리미엄 카드처럼)
+  M.cardGild = new THREE.MeshPhysicalMaterial({ color: '#f0c060', metalness: 1, roughness: 0.22, clearcoat: 0.6, envMapIntensity: 1.8 });
   bodyMats = [edge, edge, new THREE.MeshBasicMaterial({ color: '#000' }), new THREE.MeshPhysicalMaterial({ map: backT, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.15 }), edge, edge];
   M.stackSide = new THREE.MeshStandardMaterial({ map: canvasTex(32, 256, (g, w, h) => { g.fillStyle = '#cfc2a8'; g.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 3) { g.fillStyle = y % 6 ? 'rgba(60,45,30,.35)' : 'rgba(255,255,255,.25)'; g.fillRect(0, y, w, 1); } }, { repeat: [1, 1] }), roughness: 0.7 });
 }
@@ -644,6 +662,7 @@ function buildDecor() {
 }
 
 /* ---------------- 분위기: 빛줄기 · 빛가루 · 턴 스윕 ---------------- */
+let shaftDust = null;
 function buildAtmosphere() {
   // 스포트라이트에서 떨어지는 부드러운 빛기둥
   const cg = new THREE.CylinderGeometry(0.9, 4.6, 14, 64, 1, true); cg.translate(0, -7, 0);
@@ -662,6 +681,12 @@ function buildAtmosphere() {
   g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   motes = new THREE.Points(g, new THREE.PointsMaterial({ map: glowT, size: 0.055, vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
   motes.userData.seed = seed; scene.add(motes);
+  // 빛기둥 속을 천천히 떠다니는 먼지
+  { const n2 = quality === 'low' ? 0 : 260, pa = new Float32Array(n2 * 3), sd = [];
+    for (let i = 0; i < n2; i++) { const k = Math.random(), rad = (0.4 + k * 3.6) * Math.sqrt(Math.random()), a = Math.random() * 6.283; sd.push({ k, a, rad, ph: Math.random() * 6.283, sp: 0.05 + Math.random() * 0.12 }); }
+    const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.BufferAttribute(pa, 3));
+    shaftDust = new THREE.Points(g2, new THREE.PointsMaterial({ map: glowT, size: 0.035, color: '#ffe6c0', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    shaftDust.userData.seed = sd; shaftDust.frustumCulled = false; if (n2) scene.add(shaftDust); }
   // 턴 시작 때 판 위를 훑는 빛
   sweep = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glowT, color: '#ffd38a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
   sweep.position.y = 0.02; sweep.scale.set(1, 1, 1); scene.add(sweep);
@@ -729,6 +754,11 @@ export function init(canvas) {
   blankMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1); blankMask.needsUpdate = true;
   backT = backTex(); glowT = glowTex(); blobT = blobTex();
   buildMaterials();
+  // 뽑기 연출용 재질을 미리 한 번 그려 둠 (첫 레버 당길 때 셰이더 컴파일로 멈칫하지 않게)
+  { const w = new THREE.Mesh(new THREE.PlaneGeometry(0.001, 0.001), new THREE.MeshBasicMaterial({ map: backT, transparent: true, side: THREE.DoubleSide }));
+    w.position.set(0, -20, 0); w.frustumCulled = false; scene.add(w);
+    const ws = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    ws.position.set(0, -20, 0); ws.scale.setScalar(0.001); ws.frustumCulled = false; scene.add(ws); }
   scene.add(new THREE.HemisphereLight('#ffe3c8', '#1a1020', 0.35));
   // 테이블 위 스포트라이트 (부드러운 그림자)
   sun = new THREE.SpotLight('#ffe8c8', 210, 30, 0.6, 0.7, 1.6);
@@ -779,6 +809,9 @@ const GRADE = {
     vec2 c=vUv-.5; float r=dot(c,c);
     vec2 off=c*r*.012+c*ab*.035;
     vec3 col=vec3(texture2D(tDiffuse,vUv+off).r, texture2D(tDiffuse,vUv).g, texture2D(tDiffuse,vUv-off).b);
+    // 선명도: 가벼운 언샤프 마스크 (카드 글씨·테두리가 또렷하게)
+    vec2 px=1./res; vec3 nb=texture2D(tDiffuse,vUv+vec2(px.x,0.)).rgb+texture2D(tDiffuse,vUv-vec2(px.x,0.)).rgb+texture2D(tDiffuse,vUv+vec2(0.,px.y)).rgb+texture2D(tDiffuse,vUv-vec2(0.,px.y)).rgb;
+    col+= (col-nb*.25)*.32;
     if(ab>.02){ // 타격 순간 방사형 줌 블러
       vec3 zb=vec3(0.); for(int i=1;i<6;i++){ float k=float(i)*.012*ab; zb+=texture2D(tDiffuse,vUv-c*k).rgb; }
       col=mix(col,zb/5.,clamp(ab*.6,0.,.7));
@@ -813,12 +846,14 @@ function tween(dur, fn, ease = easeOut, done) { tweens.push({ t0: performance.no
 
 const tmpV = new THREE.Vector3();
 let last = performance.now();
+const texQ = [];
 function loop(now) {
   const rawMs = now - last;
   const frozen = now < hitstopUntil;
   if (frozen) for (const tw of tweens) tw.t0 += rawMs; // 타격 순간 시간이 멈춤
   const dt = frozen ? 0 : Math.min(0.05, rawMs / 1000); last = now;
   perfTick(rawMs, now);
+  if (texQ.length) { try { texQ.shift()(); } catch (e) { console.warn('tex', e); } perf.skip = Math.max(perf.skip || 0, 1); }
   if (bakeQ.length) { try { bakeQ.shift()(); } catch (e) { console.warn('bake', e); } shadowDirty = true; perf.skip = 3; }
   if (tweens.length) shadowDirty = true;
   const t = now / 1000;
@@ -852,6 +887,12 @@ function loop(now) {
     }
   }
   if (dust) { dust.rotation.y = t * 0.01; dust.position.y = Math.sin(t * 0.2) * 0.2; }
+  if (shaftDust && shaftDust.userData.seed.length) {             // 빛기둥 속 먼지: 원뿔을 따라 천천히 맴돎
+    const P = shaftDust.geometry.attributes.position, sd = shaftDust.userData.seed;
+    for (let i = 0; i < sd.length; i++) { const q = sd[i], k = (q.k + Math.sin(t * q.sp + q.ph) * 0.03 + 1) % 1, a = q.a + t * q.sp * 0.6, rr = q.rad * (0.25 + k * 0.85);
+      P.setXYZ(i, 1.5 * (1 - k) + Math.cos(a) * rr, 14 * (1 - k) + 0.3, 4 * (1 - k) + Math.sin(a) * rr); }
+    P.needsUpdate = true;
+  }
   if (emblem) emblem.rotation.y = t * 0.25;
   for (const o of levers) { o.core.rotation.x = t * 0.9; o.core.rotation.y = t * 1.3; o.ring.rotation.x = Math.PI / 2 + Math.sin(t * 0.8 + o.sgn) * 0.35; o.ring.rotation.y = t * 0.6; o.orb.position.y = 0.66 + Math.sin(t * 1.5 + o.sgn + (o.kind === 'm' ? 0 : 1)) * 0.025; }
   for (const m of shaderMats) m.uniforms.time.value = t;
@@ -955,6 +996,7 @@ function placeCard(inst, kind, side, slot, quiet) {
   let m = cardMeshes.get(inst.iid);
   if (!m) {
     m = makeCardMesh(card); cardMeshes.set(inst.iid, m);
+    m.userData.body.material = bodyMatsFor(sideBack[side === me ? 1 : -1], card && (card.rarity === 'UR' || card.rarity === 'LR'));
     m.userData.base = pos.clone(); m.userData.busy = true;
     m.position.set(pos.x, pos.y + 2, pos.z); m.rotation.y = (Math.random() - 0.5) * 0.8;
     const r0 = m.rotation.y;
@@ -973,13 +1015,15 @@ function placeCard(inst, kind, side, slot, quiet) {
   if (m.userData.key !== key) {
     m.userData.key = key; if (inst.variant) setHolo(m, vcard);
     setCardFx(m, vcard.fx);
-    renderCard(vcard, kind === 'm' ? inst : null).then(cv => {
+    renderCard(vcard, kind === 'm' ? inst : null).then(cv => texQ.push(() => {
+      // GPU 업로드를 한 프레임에 한 장씩 (여러 장이 한꺼번에 깔릴 때 멈칫 방지)
       if (m.userData.key !== key) return;
       const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = R.capabilities.getMaxAnisotropy();
       t.minFilter = THREE.LinearMipmapLinearFilter;
+      R.initTexture(t);
       const old = m.material.uniforms.map.value; m.material.uniforms.map.value = t;
-      if (old && old !== backT) old.dispose();
-    });
+      if (old && old !== backT && ![...backTexCache.values()].includes(old)) old.dispose();
+    }));
   }
 }
 // 상대 함정: 카드 정보 없이 뒷면으로 세트
@@ -988,6 +1032,7 @@ function placeHidden(inst, kind, side, slot, quiet) {
   let m = cardMeshes.get(inst.iid);
   if (!m) {
     m = makeCardMesh(null); cardMeshes.set(inst.iid, m);
+    const bk = sideBack[side === me ? 1 : -1]; m.material.uniforms.map.value = backTexFor(bk); m.userData.body.material = bodyMatsFor(bk, false);
     m.userData.base = pos.clone(); m.userData.busy = true;
     m.position.set(pos.x, pos.y + 2, pos.z); m.rotation.y = Math.PI + (Math.random() - 0.5) * 0.6;
     const r0 = m.rotation.y;
@@ -1044,6 +1089,7 @@ function setStack(sgn, k, n) {
 export function sync(v, meIdx) {
   shadowDirty = true;
   me = meIdx;
+  if (v.backs) setSkins({ back: v.backs[meIdx], table: (v.tables || [])[meIdx] }, { back: v.backs[1 - meIdx], table: (v.tables || [])[1 - meIdx] });
   const seen = new Set();
   (v.sides || []).forEach((sd, s) => {
     const sgn = s === me ? 1 : -1;
@@ -1055,6 +1101,43 @@ export function sync(v, meIdx) {
   for (const [iid, m] of cardMeshes) if (!seen.has(iid)) {
     cardMeshes.delete(iid); m.userData.dying = true;
     tween(300, k => { m.material.uniforms.fade.value = 1 - k; m.position.y += 0.01; }, easeOut, () => disposeCard(m));
+  }
+}
+// 🎨 꾸미기: 카드 뒷면 · 테이블 (내 쪽/상대 쪽)
+const backTexCache = new Map(), bodyMatCache = new Map();
+let sideBack = { 1: 'back_classic', '-1': 'back_classic' }, sideTable = { 1: 'table_emerald', '-1': 'table_emerald' };
+const cosDef = id => (CS.META && CS.META.cosmetics || []).find(c => c.id === id);
+function backTexFor(id) {
+  if (!id || id === 'back_classic' && !cosDef(id)) return backT;
+  if (!backTexCache.has(id)) { const t = new THREE.CanvasTexture(drawBack(cosDef(id), 512, 716)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; backTexCache.set(id, t); }
+  return backTexCache.get(id);
+}
+function bodyMatsFor(id, rare) {
+  const k = id + '|' + (rare ? 1 : 0);
+  if (!bodyMatCache.has(k)) {
+    const arr = bodyMats.slice(); arr[3] = new THREE.MeshPhysicalMaterial({ map: backTexFor(id), roughness: 0.32, clearcoat: 0.9, clearcoatRoughness: 0.12 });
+    if (rare) { const e = M.cardGild; arr[0] = arr[1] = arr[4] = arr[5] = e; }
+    bodyMatCache.set(k, arr);
+  }
+  return bodyMatCache.get(k);
+}
+function tableCols(id, mine) {
+  const d = cosDef(id);
+  if (!d || id === 'table_emerald') return mine ? ['#10303e', '#14485a'] : ['#5a1834', '#3a1430'];
+  return [d.c2, d.c1];
+}
+export function setSkins(cos, op) {
+  if (!R) return;
+  const mb = (cos && cos.back) || 'back_classic', mt = (cos && cos.table) || 'table_emerald';
+  const ob = (op && op.back) || 'back_classic', ot = (op && op.table) || 'table_emerald';
+  if (sideBack[1] !== mb || sideBack[-1] !== ob) {
+    sideBack[1] = mb; sideBack[-1] = ob;
+    for (const sgn of [1, -1]) for (const k of ['deck', 'grave']) { const st = stacks[`${sgn}|${k}`]; if (st) { st.material[2].map = backTexFor(sideBack[sgn]); st.material[2].needsUpdate = true; } }
+  }
+  const key = mt + '|' + ot;
+  if (matCols !== key && M.felt) {
+    matCols = key;
+    texQ.push(() => { const t = matTex({ me: tableCols(mt, true), op: tableCols(ot, false) }); t.repeat.set(1 / MAT_W, 1 / MAT_D); t.offset.set(0.5, 0.5); const old = M.felt.map; M.felt.map = t; M.felt.needsUpdate = true; if (old) old.dispose(); shadowDirty = true; });
   }
 }
 export function clearBoard() { sync({ sides: [] }, me); targets.clear(); selectedIid = null; }
@@ -1198,7 +1281,7 @@ export function pullLever(sgn, kind) {
   // 오브가 번쩍이며 맥동
   tween(520, k => { const s = 1 + Math.sin(k * Math.PI) * 0.35; l.orb.scale.setScalar(s); l.sp.scale.setScalar(1.3 + Math.sin(k * Math.PI) * 1.4); l.light.intensity = 1.5 + Math.sin(k * Math.PI) * 6; l.orb.material.emissiveIntensity = 0.9 + Math.sin(k * Math.PI) * 2.5; }, easeOut,
     () => { l.orb.scale.setScalar(1); l.sp.scale.setScalar(1.3); l.light.intensity = 1.5; l.orb.material.emissiveIntensity = 0.9; });
-  const back = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ map: backT, transparent: true, side: THREE.DoubleSide }));
+  const back = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ map: backTexFor(sideBack[sgn]), transparent: true, side: THREE.DoubleSide }));
   const from = l.pivot.position.clone().add(new THREE.Vector3(0, 0.66, 0)), to = new THREE.Vector3(sgn * 1.5, 1.4, sgn * 3.2);
   back.position.copy(from); scene.add(back);
   burst(from, kind === 'm' ? '#ff7a5a' : '#5ac8ff', 16, 1.2, 0.08);
