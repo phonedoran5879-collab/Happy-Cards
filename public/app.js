@@ -1041,7 +1041,7 @@ function renderColl() {
     w.onclick = () => {
       if (usedCount(c.id) >= n) return toast('보유한 장수를 모두 넣었습니다', true);
       const arr = c.type === 'monster' ? deckEdit.monsters : deckEdit.magics;
-      if (arr.length >= CS.META.rules.DECK_MAX) return toast(`최대 ${CS.META.rules.DECK_MAX}장`, true);
+      if (deckEdit.monsters.length + deckEdit.magics.length >= CS.META.rules.DECK_MAX) return toast(`덱은 몬스터·마법 합쳐서 최대 ${CS.META.rules.DECK_MAX}장이에요`, true);
       arr.push(c.id); sfx('click'); renderColl();
     };
     w.addEventListener('contextmenu', e => { e.preventDefault(); openViewer(c, null, bpr); });
@@ -1062,6 +1062,8 @@ function renderColl() {
   };
   list(deckEdit.monsters, $('#dk-m'), $('#dk-mc'));
   list(deckEdit.magics, $('#dk-g'), $('#dk-gc'));
+  const tot = deckEdit.monsters.length + deckEdit.magics.length, MX = CS.META.rules.DECK_MAX;
+  $('#dk-tot').textContent = `${tot} / ${MX}장`; $('#dk-tot').style.color = tot >= MX ? '#ffd75e' : '#cfe8ff';
 }
 $('#dk-save').onclick = async () => {
   try { const r = await api('/api/deck', { body: deckEdit }); ME = r.user; toast(r.ready ? '덱 저장 완료! 대전 가능' : '저장했지만 몬스터·마법 각각 5장 이상이어야 대전할 수 있어요'); sfx('coin'); renderColl(); }
@@ -1071,7 +1073,7 @@ $('#dk-auto').onclick = () => {
   for (const [id, n] of Object.entries(ME.collection)) {
     const c = CS.CARDS.get(id); if (!c) continue;
     const arr = c.type === 'monster' ? deckEdit.monsters : deckEdit.magics;
-    while (usedCount(id) < n && arr.length < CS.META.rules.DECK_MAX) arr.push(id);
+    while (usedCount(id) < n && deckEdit.monsters.length + deckEdit.magics.length < CS.META.rules.DECK_MAX) arr.push(id);
   }
   renderColl();
 };

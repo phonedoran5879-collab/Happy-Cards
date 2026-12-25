@@ -19,7 +19,7 @@ const storage = createStorage({ dataDir: DATA_DIR, mongoUri: process.env.MONGODB
 
 const RULES = { PITY: 40, MARKET_FEE: 0.05, MAX_LISTINGS: 30,
   WIN_SCORE: 5, DRAW: 5, FIELD_M: 3, FIELD_G: 2,
-  DECK_MIN: 5, DECK_MAX: 30, START_COINS: 500,
+  DECK_MIN: 5, DECK_MAX: 30, START_COINS: 500,   // DECK_MAX = 몬스터+마법 합쳐서 최대 장수
   // 🤖 AI 대전 보상 (사람끼리보다 적게) · 하루 상한 넘으면 20%만
   AI: { easy: { win: 60, lose: 10, label: '쉬움' }, normal: { win: 110, lose: 20, label: '보통' }, hard: { win: 180, lose: 30, label: '어려움' } },
   AI_POINT_BONUS: 10, AI_DAILY_CAP: 2500,
@@ -665,6 +665,8 @@ function cleanDeck(u) {
   const ok = (id, type) => cardOf(id) && cardOf(id).type === type;
   u.deck.monsters = (u.deck.monsters || []).filter(id => ok(id, 'monster'));
   u.deck.magics = (u.deck.magics || []).filter(id => ok(id, 'magic') || ok(id, 'trap'));
+  // 예전 덱(종류별 30장)이 합계 제한을 넘으면 많은 쪽부터 뒤에서 덜어냄
+  while (u.deck.monsters.length + u.deck.magics.length > RULES.DECK_MAX) (u.deck.monsters.length >= u.deck.magics.length ? u.deck.monsters : u.deck.magics).pop();
 }
 function deckReady(u) { cleanDeck(u); return u.deck.monsters.length >= RULES.DECK_MIN && u.deck.magics.length >= RULES.DECK_MIN; }
 
@@ -675,7 +677,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v9.0.1 (2026-12-25 홀로 이음매 수정)';
+const APP_VERSION = 'v9.0.2 (2026-12-25 덱 합계 30장)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -770,7 +772,7 @@ app.post('/api/deck', auth, (req, res) => {
   for (const id of mons) { if (!cardOf(id) || cardOf(id).type !== 'monster') return bad(res, '잘못된 몬스터 카드'); cnt[id] = (cnt[id] || 0) + 1; }
   for (const id of mags) { if (!cardOf(id) || cardOf(id).type === 'monster') return bad(res, '잘못된 마법·함정 카드'); cnt[id] = (cnt[id] || 0) + 1; }
   for (const [id, n] of Object.entries(cnt)) if ((u.collection[id] || 0) < n) return bad(res, `${cardOf(id).name} 카드가 부족합니다`);
-  if (mons.length > RULES.DECK_MAX || mags.length > RULES.DECK_MAX) return bad(res, `각 덱은 최대 ${RULES.DECK_MAX}장입니다`);
+  if (mons.length + mags.length > RULES.DECK_MAX) return bad(res, `덱은 몬스터·마법 합쳐서 최대 ${RULES.DECK_MAX}장입니다 (지금 ${mons.length + mags.length}장)`);
   u.deck = { monsters: mons, magics: mags }; save();
   res.json({ user: pubUser(u), ready: deckReady(u) });
 });
