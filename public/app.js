@@ -746,10 +746,13 @@ function openViewer(card, inst, print = null, vopt = {}) {
     const sy = Math.sin(RY * Math.PI / 180), sx = Math.sin(RX * Math.PI / 180);
     const tilt = Math.min(1, Math.hypot(sy, sx) * 2.4);
     for (const n of el.querySelectorAll('.holo, .glare')) n.style.transition = anim ? 'background-position .7s, opacity .7s' : 'none';
-    el.style.setProperty('--px', (50 + sy * 95).toFixed(1) + '%');
-    el.style.setProperty('--py', (50 + sx * 95).toFixed(1) + '%');
-    el.style.setProperty('--gx', (50 - sy * 80).toFixed(1) + '%');
-    el.style.setProperty('--gy', (50 - sx * 80).toFixed(1) + '%');
+    // 홀로 그라데이션이 한 장 안에서만 움직이게 0~100%로 부드럽게 눌러줌 (넘어가면 이음매가 끊겨 보였음)
+    const soft = v => 50 + 50 * Math.tanh(v * 2.2);
+    el.style.setProperty('--px', soft(sy).toFixed(1) + '%');
+    el.style.setProperty('--py', soft(sx).toFixed(1) + '%');
+    el.style.setProperty('--pxn', soft(sy).toFixed(1)); el.style.setProperty('--pyn', soft(sx).toFixed(1));
+    el.style.setProperty('--gx', (100 - soft(sy)).toFixed(1) + '%');
+    el.style.setProperty('--gy', (100 - soft(sx)).toFixed(1) + '%');
     el.style.setProperty('--hi', (0.18 + 1.0 * tilt).toFixed(3));
     el.style.setProperty('--ga', (0.15 + 0.75 * tilt).toFixed(3));
   };

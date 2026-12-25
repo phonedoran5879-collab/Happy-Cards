@@ -776,3 +776,6 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 /* 맞춤 프레임 편집 */
 .frame-ed{margin-top:8px;padding:10px;border-radius:10px;background:rgba(255,215,94,.06);box-shadow:inset 0 0 0 1px rgba(255,215,94,.25);display:flex;flex-direction:column;gap:8px}
 .fp-pre button{color:#fff;text-shadow:0 1px 2px #000;font-weight:900}
+/* 홀로 이음매 방지: 위치는 항상 0~100% 안, 줄기 층은 끝없이 이어지는 무늬로 */
+.cardv .holo{background-position:clamp(0%,var(--px,50%),100%) clamp(0%,var(--py,50%),100%)}
+.cardv .holo::before{inset:-60%;background:repeating-linear-gradient(112deg,rgba(255,255,255,0) 0 18px,rgba(255,255,255,.5) 26px,rgba(255,255,255,0) 34px 56px);background-size:auto;background-position:0 0;transform:translate(calc((50 - var(--pxn,50)) * .35%),calc((50 - var(--pyn,50)) * .35%))}

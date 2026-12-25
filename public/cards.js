@@ -844,6 +844,7 @@ export function attachTilt(el) {
     el.style.setProperty('--ry', ((x - 0.5) * 20).toFixed(2) + 'deg');
     el.style.setProperty('--px', (x * 100).toFixed(1) + '%');
     el.style.setProperty('--py', (y * 100).toFixed(1) + '%');
+    el.style.setProperty('--pxn', (x * 100).toFixed(1)); el.style.setProperty('--pyn', (y * 100).toFixed(1));
     el.style.setProperty('--gx', (x * 100).toFixed(1) + '%');
     el.style.setProperty('--gy', (y * 100).toFixed(1) + '%');
     el.style.setProperty('--ga', '0.8');
