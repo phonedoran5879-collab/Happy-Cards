@@ -19,7 +19,8 @@ const storage = createStorage({ dataDir: DATA_DIR, mongoUri: process.env.MONGODB
 
 const RULES = { PITY: 40, MARKET_FEE: 0.05, MAX_LISTINGS: 30,
   WIN_SCORE: 5, DRAW: 5, FIELD_M: 3, FIELD_G: 2,
-  DECK_MIN: 5, DECK_MAX: 30, START_COINS: 500,   // DECK_MAX = 몬스터+마법 합쳐서 최대 장수
+  TEAM_WIN: 8,   // 2:2 팀전 승리 점수 (한 팀에 몬스터 6자리)
+  DECK_MIN: 5, DECK_MAX: 30, DECK_PRESETS: 8, START_COINS: 500,   // DECK_MAX = 몬스터+마법 합쳐서 최대 장수
   // 🤖 AI 대전 보상 (사람끼리보다 적게) · 하루 상한 넘으면 20%만
   AI: { easy: { win: 60, lose: 10, label: '쉬움' }, normal: { win: 110, lose: 20, label: '보통' }, hard: { win: 180, lose: 30, label: '어려움' } },
   AI_POINT_BONUS: 10, AI_DAILY_CAP: 2500,
@@ -386,7 +387,14 @@ const canIssue = c => !c.limited || !c.maxCopies || (c.issued || 0) < c.maxCopie
 // print = { p: 고유ID, c: 카드ID, v: 바리에이션ID('' = 기본), n: 시리얼 번호, at, src }
 // 특별 일러스트는 별개의 카드: 컬렉션·덱 키는 '카드ID~특별ID'
 const keyOf = pr => (pr.v ? `${pr.c}~${pr.v}` : pr.c);
-const cardOf = id => db.cards[id] || (typeof id === 'string' && id.includes('~') ? db.cards[id.split('~')[0]] : undefined);
+// 2:2: 덱·패의 카드 id 뒤에 '@0' / '@1' 로 주인(팀 안의 몇 번째 사람)을 붙여 둠
+const bare = id => (typeof id === 'string' && id.includes('@') ? id.slice(0, id.indexOf('@')) : id);
+const ownK = id => (typeof id === 'string' && id.includes('@') ? +id.slice(id.indexOf('@') + 1) : -1);
+const cardOf = id0 => { const id = bare(id0); return db.cards[id] || (typeof id === 'string' && id.includes('~') ? db.cards[id.split('~')[0]] : undefined); };
+const slotK = (kind, slot) => (kind === 'm' ? (slot < 3 ? 0 : 1) : (slot < 2 ? 0 : 1));       // 팀전: 이 자리의 주인
+const ownIdx = (arr, k) => arr.reduce((a, id, i) => (ownK(id) === k ? (a.push(i), a) : a), []);
+const winScore = g => g.ruleWin || (g.mode === 'team' ? RULES.TEAM_WIN : RULES.WIN_SCORE);
+const turnLimit = g => (g.mode === 'team' || winScore(g) >= 8 ? 100 : RULES.TURN_LIMIT);   // 팀전·10점내기는 더 길게   // 팀전은 4명이 돌아가며 하니까 더 길게
 function rollVariant(c) {
   const avail = (c.variants || []).filter(v => v.weight > 0 && (!v.max || (v.serials || 0) < v.max));
   let x = Math.random() * 100;
@@ -653,7 +661,7 @@ function issueToken(u) {
 const kstDay = (off = 0) => new Date(Date.now() + 9 * 3600e3 + off * 86400e3).toISOString().slice(0, 10);
 const pubUser = u => ({ id: u.id, name: u.name, coins: u.coins, collection: u.collection, deck: u.deck, wins: u.wins, losses: u.losses, draws: u.draws || 0, google: !!u.googleSub, hasPassword: !!u.hash,
   prints: u.prints || [], show: u.show || {}, tickets: u.tickets || 0, title: u.title || '', titles: u.titles || [], claimed: u.claimed || [], packDone: u.packDone || [],
-  pity: u.pity || {}, stats: statsOf(u), cos: cosOf(u), mastery: u.mastery || {}, showcase: u.showcase || [], aiDay: u.aiDay || null, daily: { ...(u.daily || {}), canClaim: (u.daily || {}).last !== kstDay() } });
+  pity: u.pity || {}, stats: statsOf(u), cos: cosOf(u), decks: decksOf(u).map(d => d && { name: d.name, monsters: d.monsters, magics: d.magics }), deckSlot: u.deckSlot, mastery: u.mastery || {}, showcase: u.showcase || [], aiDay: u.aiDay || null, daily: { ...(u.daily || {}), canClaim: (u.daily || {}).last !== kstDay() } });
 function cosOf(u) {
   u.cos = u.cos || {}; u.cos.own = u.cos.own || [];
   if (!u.cos.back) u.cos.back = 'back_classic'; if (!u.cos.table) u.cos.table = 'table_emerald';
@@ -661,6 +669,11 @@ function cosOf(u) {
 }
 const cosDef = id => META.cosmetics.find(c => c.id === id);
 const cosOwned = (u, id) => { const d = cosDef(id); return !!d && (d.price === 0 || cosOf(u).own.includes(id)); };
+function decksOf(u) {
+  if (!Array.isArray(u.decks)) { u.decks = [{ name: '덱 1', monsters: (u.deck || {}).monsters || [], magics: (u.deck || {}).magics || [] }]; u.deckSlot = 0; }
+  if (u.deckSlot == null || !u.decks[u.deckSlot]) u.deckSlot = Math.max(0, u.decks.findIndex(Boolean));
+  return u.decks;
+}
 function cleanDeck(u) {
   const ok = (id, type) => cardOf(id) && cardOf(id).type === type;
   u.deck.monsters = (u.deck.monsters || []).filter(id => ok(id, 'monster'));
@@ -677,7 +690,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v9.0.3 (2026-12-25 AI 뽑기·쓰러짐 뽑기·카메라 고정)';
+const APP_VERSION = 'v9.1 (2026-12-25 새 2:2·덱 프리셋·빠른 결투·관전·토너 상)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -773,8 +786,32 @@ app.post('/api/deck', auth, (req, res) => {
   for (const id of mags) { if (!cardOf(id) || cardOf(id).type === 'monster') return bad(res, '잘못된 마법·함정 카드'); cnt[id] = (cnt[id] || 0) + 1; }
   for (const [id, n] of Object.entries(cnt)) if ((u.collection[id] || 0) < n) return bad(res, `${cardOf(id).name} 카드가 부족합니다`);
   if (mons.length + mags.length > RULES.DECK_MAX) return bad(res, `덱은 몬스터·마법 합쳐서 최대 ${RULES.DECK_MAX}장입니다 (지금 ${mons.length + mags.length}장)`);
-  u.deck = { monsters: mons, magics: mags }; save();
-  res.json({ user: pubUser(u), ready: deckReady(u) });
+  // 📁 덱 프리셋: 고른 칸에 저장 (대전에 쓰는 칸이면 바로 반영)
+  decksOf(u); const slot = clampInt(req.body.slot, 0, RULES.DECK_PRESETS - 1, u.deckSlot || 0);
+  u.decks[slot] = { name: str(req.body.name, 20) || (u.decks[slot] || {}).name || `덱 ${slot + 1}`, monsters: mons.slice(), magics: mags.slice() };
+  if (slot === u.deckSlot) u.deck = { monsters: mons, magics: mags };
+  save();
+  const ok = mons.length >= RULES.DECK_MIN && mags.length >= RULES.DECK_MIN;
+  res.json({ user: pubUser(u), ready: ok, active: slot === u.deckSlot });
+});
+// 프리셋 고르기 (이 덱으로 대전) · 이름 바꾸기 · 지우기
+app.post('/api/decks/use', auth, (req, res) => {
+  const u = req.user, D = decksOf(u), slot = clampInt(req.body.slot, 0, RULES.DECK_PRESETS - 1, 0);
+  if (!D[slot]) { D[slot] = { name: `덱 ${slot + 1}`, monsters: [], magics: [] }; }
+  u.deckSlot = slot; u.deck = { monsters: D[slot].monsters.slice(), magics: D[slot].magics.slice() }; cleanDeck(u);
+  save(); res.json({ user: pubUser(u), ready: deckReady(u) });
+});
+app.post('/api/decks/rename', auth, (req, res) => {
+  const u = req.user, D = decksOf(u), slot = clampInt(req.body.slot, 0, RULES.DECK_PRESETS - 1, 0);
+  if (!D[slot]) return bad(res, '없는 덱입니다');
+  D[slot].name = str(req.body.name, 20) || D[slot].name; save(); res.json({ user: pubUser(u) });
+});
+app.post('/api/decks/delete', auth, (req, res) => {
+  const u = req.user, D = decksOf(u), slot = clampInt(req.body.slot, 0, RULES.DECK_PRESETS - 1, 0);
+  if (D.filter(Boolean).length <= 1) return bad(res, '덱은 최소 1개는 있어야 해요');
+  D[slot] = null;
+  if (u.deckSlot === slot) { const n = D.findIndex(Boolean); u.deckSlot = n; u.deck = { monsters: D[n].monsters.slice(), magics: D[n].magics.slice() }; cleanDeck(u); }
+  save(); res.json({ user: pubUser(u) });
 });
 
 function rollPack(pack, u) {
@@ -1025,7 +1062,10 @@ app.post('/api/trades/:id/:act', auth, (req, res) => {
 });
 
 /* ---------- 토너먼트 ---------- */
-const tView = t => ({ ...t, players: t.players.map(p => ({ name: p.name, uid: p.uid })), prizeCardName: t.prizeCard && db.cards[t.prizeCard] ? db.cards[t.prizeCard].name : '' });
+const cName = id => (id && db.cards[id] ? db.cards[id].name : '');
+const tView = t => ({ ...t, players: t.players.map(p => ({ name: p.name, uid: p.uid })), prizeCardName: cName(t.prizeCard), prize2CardName: cName(t.prize2Card), prize3CardName: cName(t.prize3Card),
+  prize2: t.prize2 != null ? t.prize2 : Math.floor(t.prizeCoins / 2), prize3: t.prize3 != null ? t.prize3 : Math.floor(t.prizeCoins / 4), partCoins: t.partCoins != null ? t.partCoins : 100,
+  live: (t.rounds || []).flat().filter(m => m.code && !m.w && rooms.get(m.code) && rooms.get(m.code).phase !== 'waiting').map(m => m.code) });
 app.get('/api/tourneys', auth, (req, res) => res.json({ tourneys: Object.values(db.tourneys || {}).sort((a, b) => b.at - a.at).slice(0, 30).map(tView) }));
 app.post('/api/tourneys/:id/join', auth, (req, res) => {
   const u = req.user, t = (db.tourneys || {})[req.params.id];
@@ -1051,6 +1091,7 @@ function tourneyRooms(t) {
     if (!m.a || !m.b) { m.w = (m.a || m.b || {}).uid || null; m.bye = true; return; }
     const code = newCode(), g = newGame(code);
     g.tourney = { tid: t.id, r: t.rounds.length - 1, i }; g.allowed = [m.a.uid, m.b.uid];
+    if (t.winScore && t.winScore !== RULES.WIN_SCORE) g.ruleWin = t.winScore;
     rooms.set(code, g); m.code = code;
     for (const p of [m.a, m.b]) notify(p.uid, { kind: 'tourney', code, text: `🏆 [${t.name}] ${t.rounds.length}라운드 경기 준비! 상대: ${(p === m.a ? m.b : m.a).name}` });
   });
@@ -1073,7 +1114,22 @@ function advanceTourney(t) {
       }
       io.emit('notify', { kind: 'tourney', text: `🏆 [${t.name}] 우승자: ${champ.name}!` });
     }
-    if (runner && db.users[runner.uid]) db.users[runner.uid].coins += Math.floor(t.prizeCoins / 2);
+    // 🥈 준우승 · 🥉 3위(준결승 패자 둘) · 🎗 참가상(나머지 모두)
+    const total = t.rounds.length, semi = total >= 2 ? t.rounds[total - 2] : [];
+    const thirds = semi.map(m => [m.a, m.b].find(p => p && m.w && p.uid !== m.w)).filter(Boolean);
+    const give = (p, coins, card, title, text) => {
+      const u = p && db.users[p.uid]; if (!u) return;
+      if (coins) u.coins += coins;
+      if (card && db.cards[card]) mintPrint(u, card, 'tourney');
+      if (title) { u.titles = u.titles || []; if (!u.titles.includes(title)) u.titles.push(title); }
+      notify(u.id, { kind: 'tourney', text: `${text}${coins ? ` 💰${coins}` : ''}${card && db.cards[card] ? ` + [${db.cards[card].name}]` : ''}${title ? ' · 칭호 획득' : ''}` });
+    };
+    const p2 = t.prize2 != null ? t.prize2 : Math.floor(t.prizeCoins / 2), p3 = t.prize3 != null ? t.prize3 : Math.floor(t.prizeCoins / 4), pp = t.partCoins != null ? t.partCoins : 100;
+    if (runner) give(runner, p2, t.prize2Card, `🥈 ${t.name} 준우승`, `🥈 [${t.name}] 준우승!`);
+    for (const p of thirds) give(p, p3, t.prize3Card, `🥉 ${t.name} 3위`, `🥉 [${t.name}] 공동 3위!`);
+    const top = new Set([champ && champ.uid, runner && runner.uid, ...thirds.map(p => p.uid)]);
+    for (const p of t.players) if (!top.has(p.uid)) give(p, pp, '', '', `🎗 [${t.name}] 참가상 — 수고했어요!`);
+    t.places = { 1: champ ? champ.name : null, 2: runner ? runner.name : null, 3: thirds.map(p => p.name) };
     save(true); broadcastTourney(t); return;
   }
   const next = [];
@@ -1084,7 +1140,20 @@ function tourneyRematch(g) {
   const t = (db.tourneys || {})[g.tourney.tid]; if (!t || t.status !== 'running') return;
   const m = t.rounds[g.tourney.r] && t.rounds[g.tourney.r][g.tourney.i]; if (!m || m.w) return;
   m.draws = (m.draws || 0) + 1; m.code = null;
-  setTimeout(() => tourneyRooms(t), 3000);
+  // 무승부 = 둘 다 탈락이 아니라 재경기! 두 선수를 새 경기방으로 자동으로 옮김
+  const who = g.players.map(p => ({ uid: p.uid, name: p.name, sid: p.sid }));
+  setTimeout(() => {
+    tourneyRooms(t);
+    const g2 = m.code && rooms.get(m.code); if (!g2 || g2.phase !== 'waiting') return;
+    for (const p of who) {
+      const sk = p.sid && io.sockets.sockets.get(p.sid); if (!sk || g2.players.some(x => x.uid === p.uid)) continue;
+      leaveRoom(p.uid, sk);
+      g2.players.push({ uid: p.uid, name: p.name, sid: p.sid, connected: true }); userRoom.set(p.uid, g2.code); sk.join(g2.code);
+      sk.emit('notify', { kind: 'tourney', text: `🔁 [${t.name}] 무승부라 재경기! 자동으로 입장했어요` });
+    }
+    if (g2.players.length === 2) { log(g2, `🔁 재경기 (${m.draws}번째) — 토너먼트는 승자가 나올 때까지!`); startGame(g2); }
+    push(g2);
+  }, 4000);
 }
 function tourneyResult(g, winUid) {
   const t = (db.tourneys || {})[g.tourney.tid]; if (!t || t.status !== 'running') return;
@@ -1094,7 +1163,10 @@ function tourneyResult(g, winUid) {
 app.post('/api/admin/tourney', admin, (req, res) => {
   const b = req.body || {}; db.tourneys = db.tourneys || {};
   const t = { id: 'T' + rid(6), name: str(b.name, 30) || '해피 컵', size: [4, 8, 16, 32].includes(+b.size) ? +b.size : 8, fee: clampInt(b.fee, 0, 1e6, 0),
-    prizeCoins: clampInt(b.prizeCoins, 0, 1e7, 1000), prizeCard: db.cards[b.prizeCard] ? b.prizeCard : '', status: 'open', players: [], rounds: [], champion: null, at: Date.now() };
+    prizeCoins: clampInt(b.prizeCoins, 0, 1e7, 1000), prizeCard: db.cards[b.prizeCard] ? b.prizeCard : '',
+    winScore: [3, 5, 7, 10].includes(+b.winScore) ? +b.winScore : 5,
+    prize2: clampInt(b.prize2, 0, 1e7, Math.floor(clampInt(b.prizeCoins, 0, 1e7, 1000) / 2)), prize3: clampInt(b.prize3, 0, 1e7, Math.floor(clampInt(b.prizeCoins, 0, 1e7, 1000) / 4)),
+    partCoins: clampInt(b.partCoins, 0, 1e6, 100), prize2Card: db.cards[b.prize2Card] ? b.prize2Card : '', prize3Card: db.cards[b.prize3Card] ? b.prize3Card : '', status: 'open', players: [], rounds: [], champion: null, at: Date.now() };
   db.tourneys[t.id] = t; save(true); broadcastTourney(t);
   io.emit('notify', { kind: 'tourney', text: `🏆 새 토너먼트 [${t.name}] 참가 신청 시작! (${t.size}명)` });
   res.json({ tourney: tView(t) });
@@ -1104,12 +1176,8 @@ app.post('/api/admin/tourney/:id/start', admin, (req, res) => {
   if (!t || t.status !== 'open') return bad(res, '시작할 수 없는 토너먼트');
   if (t.players.length < 2) return bad(res, '2명 이상 필요합니다');
   const ps = [...t.players].sort(() => Math.random() - 0.5);
-  let n = 2; while (n < ps.length) n *= 2;
-  // 부전승이 서로 맞붙지 않게 골고루
-  const slots = Array(n).fill(null); let k = 0;
-  for (let i = 0; i < n; i += 2) if (k < ps.length) slots[i] = ps[k++];
-  for (let i = 1; i < n; i += 2) if (k < ps.length) slots[i] = ps[k++];
-  const r0 = []; for (let i = 0; i < n; i += 2) r0.push({ a: slots[i], b: slots[i + 1], w: null, code: null });
+  // 차례로 둘씩 짝지음 — 인원이 홀수인 라운드에만 1명 부전승 (한 라운드에 부전승이 여러 명 생기지 않게)
+  const r0 = []; for (let i = 0; i < ps.length; i += 2) r0.push({ a: ps[i], b: ps[i + 1] || null, w: null, code: null });
   t.rounds = [r0]; t.status = 'running'; tourneyRooms(t);
   res.json({ tourney: tView(t) });
 });
@@ -1247,7 +1315,7 @@ const E = m => { throw new Error(m); };
 const tv = (inst, k) => { const t = inst && inst.traits && inst.traits.find(x => x.kind === k); return t ? (t.value || 1) : 0; };
 const tv2 = (inst, k) => { const t = inst && inst.traits && inst.traits.find(x => x.kind === k); return t ? (t.value2 != null ? t.value2 : (META.traits[k].v2def || 0)) : 0; };
 const nm = inst => (cardOf(inst.cardId) ? cardOf(inst.cardId).name : '???');
-const pn = (g, p) => (g.mode === 'team' ? teamName(g, p) : g.players[p] ? g.players[p].name : '?');
+const pn = (g, p) => (g.mode === 'team' ? (g.actName && p === g.actSide ? g.actName : teamName(g, p)) : g.players[p] ? g.players[p].name : '?');
 const teamOf = (g, side) => g.players.map((pl, i) => [pl, i]).filter(([pl]) => pl.team === side);
 const teamName = (g, side) => (side === 0 ? '🔴 ' : '🔵 ') + teamOf(g, side).map(([pl]) => pl.name).join(' & ');
 function log(g, m) { g.log.push({ t: Date.now(), m }); if (g.log.length > 150) g.log.shift(); }
@@ -1302,11 +1370,11 @@ function startGame(g) {
     g.ctl = [-1, -1];
     g.sides = [0, 1].map(side => {
       const mem = teamOf(g, side).map(([pl]) => { const u = db.users[pl.uid]; cleanDeck(u); return u.deck; });
-      return { deckM: shuffle(mem.flatMap(d => d.monsters)), deckG: shuffle(mem.flatMap(d => d.magics)), drawnM: [], drawnG: [],
-        field: { m: [null, null, null], g: [null, null] }, reserveM: [], reserveG: [], grave: [], score: 0, placed: false };
+      return { deckM: shuffle(mem.flatMap((d, k) => d.monsters.map(id => id + '@' + k))), deckG: shuffle(mem.flatMap((d, k) => d.magics.map(id => id + '@' + k))), drawnM: [], drawnG: [],
+        field: { m: Array(6).fill(null), g: Array(4).fill(null) }, reserveM: [], reserveG: [], grave: [], score: 0, placed: false, placedBy: [false, false] };
     });
     g.phase = 'rps'; fx(g, { t: 'phase', phase: 'rps' });
-    log(g, '👥 2:2 팀전 시작! 팀원끼리 덱을 합치고, 턴마다 번갈아 조종합니다. 가위바위보로 선공을 정해요.');
+    log(g, `👥 2:2 팀전! 각자 자기 덱에서 뽑고, 자기 몬스터 3자리·마법 2자리를 맡아요. 턴은 🔴→🔵→🔴→🔵 순서로 한 명씩 돌아가요. 먼저 ${RULES.TEAM_WIN}점이면 승리!`);
     return;
   }
   g.sides = g.players.map(pl => {
@@ -1432,8 +1500,9 @@ function kill(g, side, slot, o = {}) {
   fx(g, { t: 'death', iid: t.iid, side, slot });
   log(g, `${nm(t)} 사망 → ${pn(g, 1 - side)} +1점`);
   // 예비 몬스터가 없으면 몬스터 덱에서 1장을 자동으로 뽑아 그 자리를 채울 수 있게
-  if (!s.reserveM.length && s.deckM.length) { s.reserveM.push(s.deckM.pop()); fx(g, { t: 'draw', side }); log(g, `${pn(g, side)}: 예비 몬스터가 없어 덱에서 1장 뽑음`); }
-  if (s.reserveM.length) g.pending.push({ side, slot });
+  const kk = g.mode === 'team' ? slotK('m', slot) : -1, mineId = id => kk < 0 || ownK(id) === kk;
+  if (!s.reserveM.some(mineId)) { const di = s.deckM.map(mineId).lastIndexOf(true); if (di >= 0) { s.reserveM.push(s.deckM.splice(di, 1)[0]); fx(g, { t: 'draw', side }); log(g, `${kk < 0 ? pn(g, side) : memberName(g, side, kk)}: 예비 몬스터가 없어 덱에서 1장 뽑음`); } }
+  if (s.reserveM.some(mineId)) g.pending.push({ side, slot });
   const killer = o.killer && instAt(g, o.killer);
   if (killer && o.killer.side !== side && tv(killer, 'bloodlust')) { heal(g, killer, tv(killer, 'bloodlust')); atkUp(g, killer, 1); }
   for (const S of g.sides) for (const m of S.field.m) if (m && tv(m, 'scavenger') && (m.scav || 0) < 3) { m.scav = (m.scav || 0) + 1; atkUp(g, m, tv(m, 'scavenger')); }
@@ -1451,20 +1520,22 @@ function kill(g, side, slot, o = {}) {
   }
   if (dg && s.reserveM.length && !g.pending.some(p => p.side === side && p.slot === slot)) g.pending.push({ side, slot });
   fireTraps(g, side, 'on_ally_death', { src: o.killer && o.killer.side !== side ? o.killer : null });
-  if (g.sides[1 - side].score === RULES.WIN_SCORE - 1) fireTraps(g, side, 'on_desperate', {});
+  if (g.sides[1 - side].score === winScore(g) - 1) fireTraps(g, side, 'on_desperate', {});
 }
 function tidyPending(g) {
-  const used = [0, 0];
+  const used = {};
   g.pending = g.pending.filter(pd => {
-    const s = g.sides[pd.side];
-    if (s.field.m[pd.slot] || used[pd.side] >= s.reserveM.length) return false;
-    used[pd.side]++; return true;
+    const s = g.sides[pd.side], k = g.mode === 'team' ? slotK('m', pd.slot) : -1, key = pd.side + '|' + k;
+    const have = k < 0 ? s.reserveM.length : s.reserveM.filter(id => ownK(id) === k).length;
+    if (s.field.m[pd.slot] || (used[key] || 0) >= have) return false;
+    used[key] = (used[key] || 0) + 1; return true;
   });
 }
+const memberName = (g, side, k) => { const m = teamOf(g, side)[k]; return m ? m[0].name : '?'; };
 // 승패 판정 — 동시에 조건이 겹치면 무승부까지 공정하게
 function checkWin(g) {
   if (g.phase !== 'battle') return;
-  const [a, b] = g.sides, W = RULES.WIN_SCORE;
+  const [a, b] = g.sides, W = winScore(g);
   const reachA = a.score >= W, reachB = b.score >= W;
   if (reachA || reachB) {
     if (reachA && reachB) {               // 한 번에 둘 다 5점 도달 (가시·반격·광역·복수 등)
@@ -1482,17 +1553,17 @@ function checkWin(g) {
 }
 // 턴 제한: 끝없이 이어지는 판 방지 (점수 높은 쪽 승, 같으면 무승부)
 function checkTurnLimit(g) {
-  if (g.phase !== 'battle' || g.turnNo <= RULES.TURN_LIMIT) return false;
+  if (g.phase !== 'battle' || g.turnNo <= turnLimit(g)) return false;
   const [a, b] = g.sides;
-  if (a.score === b.score) finish(g, -1, `${RULES.TURN_LIMIT}턴 종료 — 점수 동점`);
-  else finish(g, a.score > b.score ? 0 : 1, `${RULES.TURN_LIMIT}턴 종료 — 점수 ${Math.max(a.score, b.score)} : ${Math.min(a.score, b.score)}`);
+  if (a.score === b.score) finish(g, -1, `${turnLimit(g)}턴 종료 — 점수 동점`);
+  else finish(g, a.score > b.score ? 0 : 1, `${turnLimit(g)}턴 종료 — 점수 ${Math.max(a.score, b.score)} : ${Math.min(a.score, b.score)}`);
   return true;
 }
 const magicLimit = g => 1 + g.magicBonus + g.sides[g.turn].field.m.filter(m => m && tv(m, 'manaflow')).length;
 function startTurn(g) {
   g.turnNo++; g.magicUsed = 0; g.magicBonus = 0; g.drawOffer = null;
   if (checkTurnLimit(g)) return;
-  if (g.turnNo === RULES.TURN_LIMIT - 9) log(g, `⏳ ${RULES.TURN_LIMIT}턴에 끝나요 — 남은 턴 10! (점수 높은 쪽 승리, 같으면 무승부)`);
+  if (g.turnNo === turnLimit(g) - 9) log(g, `⏳ ${turnLimit(g)}턴에 끝나요 — 남은 턴 10! (점수 높은 쪽 승리, 같으면 무승부)`);
   const p = g.turn, s = g.sides[p];
   fx(g, { t: 'turn', side: p, no: g.turnNo });
   log(g, `── ${pn(g, p)}의 턴 (${g.turnNo}) ──`);
@@ -1636,7 +1707,7 @@ function gainMastery(g, w) {
     const side = g.mode === 'team' ? pl.team : pi, S = g.sides[side]; if (!S) return;
     const seen = new Set([...S.grave, ...S.field.m.filter(Boolean).map(m => m.cardId), ...S.field.g.filter(Boolean).map(m => m.cardId)]);
     u.mastery = u.mastery || {};
-    for (const id of seen) if (u.collection[id]) {
+    for (const id0 of seen) { const id = bare(id0); if (!u.collection[id] || (g.mode === 'team' && ownK(id0) !== teamOf(g, side).findIndex(([q]) => q === pl))) continue;
       const before = masteryLv(u.mastery[id]); u.mastery[id] = (u.mastery[id] || 0) + (side === w ? 2 : 1);
       const after = masteryLv(u.mastery[id]);
       if (after > before) notify(u.id, { kind: 'mastery', text: `⭐ [${(cardOf(id) || {}).name}] 숙련도 ★${after}!` });
@@ -1646,9 +1717,12 @@ function gainMastery(g, w) {
 // 2:2 — 이번 턴을 조종하는 팀원 (나간 팀원은 건너뜀)
 function ctlOf(g, side) {
   const mem = teamOf(g, side); if (!mem.length) return -1;
-  const on = mem.filter(([pl]) => pl.connected);
-  const pick = mem[((g.ctl && g.ctl[side]) || 0) % mem.length];
-  return pick && pick[0].connected ? pick[1] : on.length ? on[0][1] : pick[1];
+  const S = g.sides && g.sides[side];
+  const active = k => !S || S.field.m.some((m, i) => m && slotK('m', i) === k) || S.field.g.some((m, i) => m && !m.trap && slotK('g', i) === k) || S.reserveM.concat(S.reserveG).some(id => ownK(id) === k);
+  const c0 = (g.ctl && g.ctl[side]) || 0, k0 = ((c0 % mem.length) + mem.length) % mem.length, order = [k0, 1 - k0].filter(k => mem[k]);
+  const ok = k => mem[k][0].connected && active(k);
+  const pick = order.find(ok) ?? order.find(k => mem[k][0].connected) ?? k0;
+  return mem[pick][1];
 }
 
 /* ===== 🤖 AI 대전 ===== */
@@ -2080,17 +2154,41 @@ function act(g, p, a) {
   if (g.phase === 'draw') {
     if (a.type !== 'pull') E('레버를 당겨주세요');
     const K = a.kind === 'g' ? 'G' : 'M';
-    if (me['drawn' + K].length >= RULES.DRAW) E('이 레버는 다 당겼습니다');
-    if (!me['deck' + K].length) E('덱이 비었습니다');
-    me['drawn' + K].push(me['deck' + K].pop());
+    if (g.mode === 'team') {
+      const k = g.actK, D = me['deck' + K], di = D.map(ownK).lastIndexOf(k);
+      if (ownIdx(me['drawn' + K], k).length >= RULES.DRAW) E('이 오브는 다 뽑았습니다');
+      if (di < 0) E('내 덱이 비었습니다');
+      me['drawn' + K].push(D.splice(di, 1)[0]);
+    } else {
+      if (me['drawn' + K].length >= RULES.DRAW) E('이 레버는 다 당겼습니다');
+      if (!me['deck' + K].length) E('덱이 비었습니다');
+      me['drawn' + K].push(me['deck' + K].pop());
+    }
     fx(g, { t: 'pull', side: p, kind: K === 'M' ? 'm' : 'g' });
-    const doneSide = s => (s.drawnM.length >= RULES.DRAW || !s.deckM.length) && (s.drawnG.length >= RULES.DRAW || !s.deckG.length);
+    const doneK = (s, k) => ['M', 'G'].every(X => ownIdx(s['drawn' + X], k).length >= RULES.DRAW || !s['deck' + X].some(id => ownK(id) === k));
+    const doneSide = g.mode === 'team' ? s => [0, 1].every(k => doneK(s, k))
+      : s => (s.drawnM.length >= RULES.DRAW || !s.deckM.length) && (s.drawnG.length >= RULES.DRAW || !s.deckG.length);
     if (g.sides.every(doneSide)) { g.phase = 'place'; fx(g, { t: 'phase', phase: 'place' }); log(g, `카드 배치! ${pn(g, g.placeOrder[0])}부터 배치합니다.`); }
     return;
   }
   if (g.phase === 'place') {
     if (a.type !== 'place') E('카드를 배치해주세요');
     if (g.placeOrder[g.placeIdx] !== p) E('아직 배치 차례가 아닙니다');
+    if (g.mode === 'team') {
+      const k = g.actK; if (me.placedBy[k]) E('이미 배치했어요 — 팀원을 기다리는 중');
+      const om = ownIdx(me.drawnM, k), og = ownIdx(me.drawnG, k);
+      const mi = uniqIdx(a.m, om.length, RULES.FIELD_M).map(i => om[i]), gi = uniqIdx(a.g, og.length, RULES.FIELD_G).map(i => og[i]);
+      for (let j = 0; j < 3; j++) me.field.m[k * 3 + j] = mi[j] != null ? mkInst(me.drawnM[mi[j]]) : null;
+      for (let j = 0; j < 2; j++) me.field.g[k * 2 + j] = gi[j] != null ? mkInst(me.drawnG[gi[j]]) : null;
+      me.reserveM.push(...om.filter(i => !mi.includes(i)).map(i => me.drawnM[i]));
+      me.reserveG.push(...og.filter(i => !gi.includes(i)).map(i => me.drawnG[i]));
+      me.drawnM = me.drawnM.filter(id => ownK(id) !== k); me.drawnG = me.drawnG.filter(id => ownK(id) !== k);
+      me.placedBy[k] = true; fx(g, { t: 'placed', side: p }); log(g, `${g.actName} 배치 완료`);
+      if (!me.placedBy.every(Boolean)) return;
+      me.placed = true; g.placeIdx++;
+      if (g.placeIdx >= 2) { g.phase = 'battle'; g.turn = g.first; fx(g, { t: 'phase', phase: 'battle' }); log(g, '⚔ 배틀 시작!'); startTurn(g); }
+      return;
+    }
     const mi = uniqIdx(a.m, me.drawnM.length, RULES.FIELD_M), gi = uniqIdx(a.g, me.drawnG.length, RULES.FIELD_G);
     me.field.m = [0, 1, 2].map(k => (mi[k] != null ? mkInst(me.drawnM[mi[k]]) : null));
     me.field.g = [0, 1].map(k => (gi[k] != null ? mkInst(me.drawnG[gi[k]]) : null));
@@ -2107,6 +2205,7 @@ function act(g, p, a) {
   if (g.pending.length) {
     const pd = g.pending[0];
     if (pd.side !== p) E('상대가 새 몬스터를 고르는 중입니다');
+    if (g.mode === 'team' && g.actK != null && slotK('m', pd.slot) !== g.actK) E('팀원이 쓰러진 자리에 낼 몬스터를 고르는 중이에요');
     if (a.type !== 'replace') E('쓰러진 자리에 낼 예비 몬스터를 먼저 고르세요');
     const i = a.idx | 0, id = me.reserveM[i];
     if (id == null) E('잘못된 카드');
@@ -2118,13 +2217,17 @@ function act(g, p, a) {
     post(g); return;
   }
   if (g.turn !== p) E('상대의 턴입니다');
+  if (g.mode === 'team' && g.actK != null) {                     // 팀전: 내 자리 카드만 조종
+    if ((a.type === 'attack' || a.type === 'ability') && slotK('m', a.from | 0) !== g.actK) E('팀원의 몬스터는 조종할 수 없어요');
+    if (a.type === 'magic' && slotK('g', a.slot | 0) !== g.actK) E('팀원의 마법 카드는 쓸 수 없어요');
+  }
 
   switch (a.type) {
     case 'reserve': {
       const k = a.kind === 'g' ? 'g' : 'm', arr = k === 'm' ? me.reserveM : me.reserveG;
       const i = a.idx | 0, id = arr[i];
       if (id == null) E('잘못된 카드');
-      const slot = me.field[k].findIndex(x => !x); if (slot < 0) E('빈 자리가 없습니다');
+      const slot = me.field[k].findIndex((x, i) => !x && (g.mode !== 'team' || g.actK == null || slotK(k, i) === g.actK)); if (slot < 0) E('빈 자리가 없습니다');
       arr.splice(i, 1);
       const inst = mkInst(id); if (inst) { me.field[k][slot] = inst; log(g, `${pn(g, p)}: ${nm(inst)} 필드에 ${inst.trap ? '세트' : '배치'}`); }
       if (inst && k === 'm') fireTraps(g, 1 - p, 'on_summon', { src: { side: p, slot } });
@@ -2201,13 +2304,18 @@ function act(g, p, a) {
 
 function view(g, me, pi = me) {
   const vr = () => '';
-  const mon = (m, side) => (m ? { iid: m.iid, cardId: m.cardId, variant: vr(side, m.cardId), hp: m.hp, maxHp: m.maxHp, atk: m.atk, effAtk: effAtk(g, side, m), shield: m.shield,
+  const myK = g.mode === 'team' ? teamOf(g, me).findIndex(([, i]) => i === pi) : -1;
+  const hand = (arr) => (myK < 0 ? arr : arr.filter(id => ownK(id) === myK)).map(bare);
+  const mon = (m, side) => (m ? { iid: m.iid, cardId: bare(m.cardId), variant: vr(side, m.cardId), hp: m.hp, maxHp: m.maxHp, atk: m.atk, effAtk: effAtk(g, side, m), shield: m.shield,
     revived: m.revived, endured: m.endured, traits: m.traits, ability: m.ability, st: m.st, used: m.used || 0, half: !!m.half } : null);
   const mag = (m, side) => (!m ? null : m.trap
-    ? (side === me ? { iid: m.iid, cardId: m.cardId, variant: vr(side, m.cardId), trap: true, trigger: m.trigger, effect: m.effect } : { iid: m.iid, hidden: true })
-    : { iid: m.iid, cardId: m.cardId, variant: vr(side, m.cardId), effect: m.effect });
+    ? (side === me ? { iid: m.iid, cardId: bare(m.cardId), variant: vr(side, m.cardId), trap: true, trigger: m.trigger, effect: m.effect } : { iid: m.iid, hidden: true })
+    : { iid: m.iid, cardId: bare(m.cardId), variant: vr(side, m.cardId), effect: m.effect });
   return {
     code: g.code, phase: g.phase, me, first: g.first, turnNo: g.turnNo, mode: g.mode || 'duel',
+    winScore: winScore(g), myK,
+    teamNames: g.mode === 'team' ? [0, 1].map(sd => teamOf(g, sd).map(([pl]) => pl.name)) : null,
+    ctlK: g.mode === 'team' && g.phase === 'battle' ? [0, 1].map(sd => { const c = ctlOf(g, sd); return teamOf(g, sd).findIndex(([, i]) => i === c); }) : null,
     // 2:2: 팀원이 조종하는 턴이면 내 화면에선 '대기' (조작 불가)
     turn: teamWait(g, me, pi) ? 1 - me : g.turn, teamWait: teamWait(g, me, pi) ? g.players[ctlOf(g, me)].name : '',
     ctlName: g.mode === 'team' && g.phase === 'battle' && ctlOf(g, g.turn) >= 0 ? g.players[ctlOf(g, g.turn)].name : '',
@@ -2224,21 +2332,38 @@ function view(g, me, pi = me) {
       : g.players.map(p => ({ name: p.name, connected: p.connected, title: (db.users[p.uid] || {}).title || '', team: p.team })),
     members: g.mode === 'team' ? g.players.map((p, i) => ({ name: p.name, team: p.team, connected: p.connected, me: i === pi })) : null,
     maxPlayers: g.mode === 'team' ? 4 : 2,
-    ai: g.ai || '', aiToday: g.ai && db.users[g.players[me].uid] ? aiToday(db.users[g.players[me].uid]).coins : 0, aiCap: RULES.AI_DAILY_CAP,
+    ai: g.ai || '', aiToday: g.ai && g.players[me] && db.users[g.players[me].uid] ? aiToday(db.users[g.players[me].uid]).coins : 0, aiCap: RULES.AI_DAILY_CAP,
     tourney: g.tourney ? ((db.tourneys || {})[g.tourney.tid] || {}).name || '' : '',
-    draw: !!g.draw, drawOffer: g.drawOffer == null ? -1 : g.drawOffer, turnLimit: RULES.TURN_LIMIT,
+    draw: !!g.draw, drawOffer: g.drawOffer == null ? -1 : g.drawOffer, turnLimit: turnLimit(g),
     sides: g.sides.map((s, i) => ({
-      score: s.score, deckM: s.deckM.length, deckG: s.deckG.length, placed: s.placed,
+      score: s.score, deckM: s.deckM.length, deckG: s.deckG.length, placed: i === me && myK >= 0 ? s.placedBy[myK] : s.placed,
+      placedBy: s.placedBy || null,
       field: { m: s.field.m.map(m => mon(m, i)), g: s.field.g.map(m => mag(m, i)) },
       targetable: g.phase === 'battle' ? targetable(g, i) : [],
       targetableFree: g.phase === 'battle' ? targetable(g, i, true) : [],
-      grave: s.grave,
-      reserveM: i === me ? s.reserveM : s.reserveM.length, reserveG: i === me ? s.reserveG : s.reserveG.length,
-      drawnM: i === me ? s.drawnM : s.drawnM.length, drawnG: i === me ? s.drawnG : s.drawnG.length,
+      grave: s.grave.map(bare),
+      reserveM: i === me ? hand(s.reserveM) : s.reserveM.length, reserveG: i === me ? hand(s.reserveG) : s.reserveG.length,
+      drawnM: i === me ? hand(s.drawnM) : s.drawnM.length, drawnG: i === me ? hand(s.drawnG) : s.drawnG.length,
+      mate: i === me && myK >= 0 ? { reserveM: s.reserveM.filter(id => ownK(id) === 1 - myK).length, reserveG: s.reserveG.filter(id => ownK(id) === 1 - myK).length,
+        drawnM: s.drawnM.filter(id => ownK(id) === 1 - myK).length, drawnG: s.drawnG.filter(id => ownK(id) === 1 - myK).length } : null,
     })),
     log: g.log.slice(-70),
   };
 }
+let quickQ = [];
+function unspectate(socket) { const g = socket.data.spec && rooms.get(socket.data.spec); if (g && g.specs) g.specs.delete(socket.id); socket.data.spec = null; }
+// 관전자 화면: 어느 쪽 손패·함정도 안 보임
+function specView(g) {
+  const v = view(g, -1, -1);
+  return { ...v, me: 0, spectator: true, specCount: g.specs ? g.specs.size : 0,
+    players: g.mode === 'team' && g.phase !== 'waiting' ? v.players : g.players.map(p => ({ name: p.name, connected: p.connected, title: (db.users[p.uid] || {}).title || '' })),
+    turn: g.turn, teamWait: '', rewards: null, rewardDetail: null };
+}
+app.get('/api/live', auth, (req, res) => res.json({ games: [...rooms.values()].filter(g => g.phase !== 'waiting' && g.phase !== 'over' && g.players.length >= 2).map(g => ({
+  code: g.code, mode: g.mode || 'duel', ai: g.ai || '', phase: g.phase, turnNo: g.turnNo || 0,
+  names: g.mode === 'team' ? [0, 1].map(sd => teamName(g, sd)) : g.players.map(p => p.name),
+  scores: (g.sides || []).map(s => s.score), specs: g.specs ? g.specs.size : 0, tourney: g.tourney ? ((db.tourneys || {})[g.tourney.tid] || {}).name || '' : '', quick: !!g.quick,
+})).sort((a, b) => (b.tourney ? 1 : 0) - (a.tourney ? 1 : 0) || b.specs - a.specs) }));
 function teamWait(g, side, pi) { return g.mode === 'team' && g.phase === 'battle' && !g.pending.length && g.turn === side && ctlOf(g, side) !== pi; }
 function backOfSide(g, side, kind = 'back') {
   const pl = g.mode === 'team' ? (teamOf(g, side)[0] || [])[0] : g.players[side];
@@ -2248,6 +2373,7 @@ const sideOf = (g, pi) => (g.mode === 'team' ? g.players[pi].team : pi);
 function push(g) {
   const list = g.fx; g.fx = [];
   g.players.forEach((pl, i) => { const s = pl.sid && io.sockets.sockets.get(pl.sid); if (s) s.emit('game:state', view(g, sideOf(g, i), i), list); });
+  if (g.specs && g.specs.size) { const sv = specView(g); for (const sid of g.specs) { const sk = io.sockets.sockets.get(sid); if (sk) sk.emit('game:state', sv, list); else g.specs.delete(sid); } }
   if (g.ai) botTick(g);
 }
 function notify(uid, msg) {
@@ -2321,7 +2447,7 @@ io.on('connection', socket => {
     if (g.players.length === MAX) startGame(g);
     push(g);
   });
-  socket.on('room:leave', (_, cb) => { leaveRoom(uid, socket); reply(cb)({ ok: true }); });
+  socket.on('room:leave', (_, cb) => { unspectate(socket); leaveRoom(uid, socket); reply(cb)({ ok: true }); });
   // 2:2 대기실에서 팀 바꾸기
   socket.on('room:team', (_, cb) => {
     cb = reply(cb);
@@ -2340,6 +2466,7 @@ io.on('connection', socket => {
     socket.data.emoAt = now;
     const pi = g.players.findIndex(x => x.uid === uid), side = sideOf(g, pi);
     g.players.forEach(pl => { const sk = pl.sid && io.sockets.sockets.get(pl.sid); if (sk) sk.emit('game:emote', { side, name: u.name, id: d.id }); });
+    for (const sid of g.specs || []) { const sk = io.sockets.sockets.get(sid); if (sk) sk.emit('game:emote', { side, name: u.name, id: d.id }); }
     cb({ ok: true });
   });
   socket.on('game:act', (a, cb) => {
@@ -2351,14 +2478,56 @@ io.on('connection', socket => {
     if (process.env.ACT_DEBUG) console.log('ACT', g.code, g.phase, JSON.stringify(a));
     if (g.mode === 'team') {
       p = g.players[pi].team;
-      const free = a && (a.type === 'surrender' || a.type === 'draw_offer' || a.type === 'draw_decline');
+      const free = a && (a.type === 'surrender' || a.type === 'draw_offer' || a.type === 'draw_decline' || a.type === 'replace');
       if (!free && teamWait(g, p, pi)) return cb({ error: `지금은 팀원 ${g.players[ctlOf(g, p)].name} 님이 조종하는 차례예요` });
+      // 내 손패 번호 → 실제 번호 (화면에는 내 카드만 보이므로)
+      const k = teamOf(g, p).findIndex(([, i]) => i === pi), S = g.sides && g.sides[p];
+      const map = (arr, i) => { const o = ownIdx(arr, k); return o[i | 0] ?? -1; };
+      if (a && S) {
+        if (a.type === 'reserve') a.idx = map(a.kind === 'g' ? S.reserveG : S.reserveM, a.idx);
+        if (a.type === 'replace') a.idx = map(S.reserveM, a.idx);
+        if (a.type === 'magic' && a.pick != null) a.pick = map(S.reserveM, a.pick);
+      }
+      g.actK = k; g.actSide = p; g.actName = g.players[pi].name;
     }
     try { act(g, p, a); cb({ ok: true }); }
-    catch (e) { cb({ error: e.message || String(e) }); if (!(e instanceof Error) || !/^[가-힣]/.test(e.message)) console.error(e); g.fx = []; return; }
+    catch (e) { g.actK = g.actName = null; cb({ error: e.message || String(e) }); if (!(e instanceof Error) || !/^[가-힣]/.test(e.message)) console.error(e); g.fx = []; return; }
+    g.actK = g.actName = null;
     push(g);
   });
+  // ⚡ 빠른 결투: 대기열에서 다른 사람과 바로 1:1 매칭
+  socket.on('quick:join', (_, cb) => {
+    cb = reply(cb);
+    const u = db.users[uid];
+    if (!deckReady(u)) return cb({ error: `덱에 몬스터·마법 카드가 각각 ${RULES.DECK_MIN}장 이상 필요합니다` });
+    leaveRoom(uid, socket);
+    quickQ = quickQ.filter(q => q.uid !== uid && io.sockets.sockets.get(q.sid));
+    const other = quickQ.shift();
+    if (!other) { quickQ.push({ uid, sid: socket.id, at: Date.now() }); return cb({ ok: true, waiting: true, queue: quickQ.length }); }
+    const os = io.sockets.sockets.get(other.sid), ou = db.users[other.uid];
+    const code = newCode(), g = newGame(code); g.quick = true;
+    g.players.push({ uid: other.uid, name: ou.name, sid: other.sid, connected: true });
+    g.players.push({ uid, name: u.name, sid: socket.id, connected: true });
+    rooms.set(code, g); userRoom.set(other.uid, code); userRoom.set(uid, code); os.join(code); socket.join(code);
+    os.emit('quick:found', { code, op: u.name }); cb({ ok: true, found: true, op: ou.name, code });
+    log(g, `⚡ 빠른 결투 매칭! ${ou.name} vs ${u.name}`);
+    startGame(g); push(g);
+  });
+  // 👀 관전
+  socket.on('room:spectate', (data, cb) => {
+    cb = reply(cb);
+    const code = String((data && data.code) || '').toUpperCase(), g = rooms.get(code);
+    if (!g || g.phase === 'waiting') return cb({ error: '아직 시작하지 않았거나 없는 경기예요' });
+    if (g.players.some(p => p.uid === uid)) return cb({ error: '내가 뛰는 경기는 관전할 수 없어요' });
+    unspectate(socket); leaveRoom(uid, socket);
+    g.specs = g.specs || new Set(); g.specs.add(socket.id); socket.data.spec = code;
+    cb({ ok: true }); socket.emit('game:state', specView(g), []);
+  });
+  socket.on('room:unspectate', (_, cb) => { unspectate(socket); reply(cb)({ ok: true }); });
+  socket.on('quick:leave', (_, cb) => { quickQ = quickQ.filter(q => q.uid !== uid); reply(cb)({ ok: true }); });
+  socket.on('quick:count', (_, cb) => reply(cb)({ queue: quickQ.filter(q => io.sockets.sockets.get(q.sid)).length }));
   socket.on('disconnect', () => {
+    quickQ = quickQ.filter(q => q.sid !== socket.id); unspectate(socket);
     const code = userRoom.get(uid), g = code && rooms.get(code); if (!g) return;
     const p = g.players.findIndex(x => x.uid === uid);
     if (p < 0 || g.players[p].sid !== socket.id) return;

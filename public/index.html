@@ -42,7 +42,7 @@
       <div class="logo px">HAPPY CARD</div>
       <div class="logo-ko px">해 피 카 드</div>
       <div class="logo-sub">3D TCG 온라인 대전</div>
-      <button class="mbtn gold" id="m-battle">⚔ 대전하기</button>
+      <div class="mrow"><button class="mbtn gold half" id="m-quick">⚡ 빠른 결투</button><button class="mbtn gold half" id="m-battle">⚔ 대전하기</button></div>
       <button class="mbtn" id="m-shop">🎁 카드팩 뽑기</button>
       <div class="mrow">
         <button class="mbtn half" id="m-coll">📚 컬렉션</button>
@@ -67,8 +67,9 @@
     <div class="panel lobby-box">
       <h2 class="px">⚔ 대전하기</h2>
       <p class="dim">방을 만들고 코드를 친구에게 알려주거나, 친구의 코드를 입력하세요.</p>
-      <div class="row"><button class="gold big grow" id="lb-create">⚔ 1:1 방 만들기</button><button class="danger big grow" id="lb-team">👥 2:2 팀 방 만들기</button></div>
-      <p class="dim small" style="margin:0">2:2 팀전: 4명이 2팀으로 — 팀원끼리 덱을 합치고, 우리 팀 턴마다 번갈아 조종해요.</p>
+      <button class="danger big" id="lb-quick">⚡ 빠른 결투 <small>바로 1:1 매칭</small></button>
+      <div class="row"><button class="gold big grow" id="lb-create">⚔ 1:1 방</button><button class="danger big grow" id="lb-team">👥 2:2 팀 방</button></div>
+      <p class="dim small" style="margin:0">2:2 팀전: 4명이 2팀으로 — 각자 자기 덱·자기 몬스터 3자리를 맡고, 🔴→🔵→🔴→🔵 순서로 한 명씩 턴! 8점 먼저 내면 승리.</p>
       <div class="row"><input id="lb-code" placeholder="방 코드 (예: AB12C)" maxlength="5" class="grow code-in"><button id="lb-join">참가</button></div>
       <div class="ai-box">
         <h3 class="px">🤖 혼자 하기 — AI 대전</h3>
@@ -78,6 +79,10 @@
           <button class="gold" data-ai="normal">⚔ 보통<small>승리 110</small></button>
           <button class="danger" data-ai="hard">🔥 어려움<small>승리 180</small></button>
         </div>
+      </div>
+      <div class="live-box">
+        <div class="row"><h3 class="px grow" style="margin:0">👀 관전하기</h3><button class="ghost xs" id="lb-live-r">🔄 새로고침</button></div>
+        <div id="lb-live" class="live-list"><div class="dim small">불러오는 중…</div></div>
       </div>
       <button class="ghost" id="lb-back">← 뒤로</button>
     </div>
@@ -123,6 +128,7 @@
       <div class="page-b split hidden" id="cl-view-deck">
         <div class="split-l"><div class="dim small">카드를 클릭하면 덱에 추가 · 🔍 또는 우클릭(길게 누르기)으로 자세히 보기</div><div id="cl-grid" class="grid"></div></div>
         <div class="split-r deck-panel">
+          <div id="dk-presets" class="dk-presets"></div>
           <h3>내 덱 <span id="dk-tot" class="small"></span></h3>
           <div class="deck-sec"><div class="deck-t">몬스터 <span id="dk-mc"></span></div><div id="dk-m" class="deck-list"></div></div>
           <div class="deck-sec"><div class="deck-t">마법 <span id="dk-gc"></span></div><div id="dk-g" class="deck-list"></div></div>
@@ -205,6 +211,7 @@
     <div id="emote-wheel" class="panel hidden"></div>
     <div id="emo-me" class="emo-bubble me hidden"></div><div id="emo-op" class="emo-bubble op hidden"></div>
     <div id="team-ctl" class="hidden"></div>
+    <div id="spec-bar" class="hidden"><span>👀 관전 중</span><span id="spec-n" class="dim small"></span><button class="ghost sm" id="spec-out">나가기</button></div>
     <div id="draw-ask" class="hidden"></div>
     <div id="hover-card" class="hidden"></div>
     <div id="over-panel" class="hud-i panel hidden"></div>

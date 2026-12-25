@@ -84,12 +84,20 @@ function floorTex() {
 const MAT_W = 9.2, MAT_D = 11.4, MS = 240; // 1유닛 = 200px
 // 판 배치 — 3D 슬롯·트레이·매트 인쇄가 모두 이 값 하나를 씀 (칸 크기 0.92×1.2, 서로 안 겹치게)
 const LAY = { ROW_M: 1.18, ROW_G: 2.55, COL: 1.06, SIDE_X: 2.25 };
+let TEAM = false;   // 2:2 팀전 배치 (한 진영에 몬스터 6 · 마법 4)
+const TM_X = [-3.4, -2.42, -1.44, 1.44, 2.42, 3.4], TG_X = [-2.42, -1.44, 1.44, 2.42];
+const ZONES_T = [
+  ...TM_X.map((x, i) => [x, LAY.ROW_M, 'm', i === 1 || i === 4 ? '몬스터' : '']),
+  ...TG_X.map((x, i) => [x, LAY.ROW_G, 'g', i === 0 || i === 2 ? '마법' : '']),
+  [-4.38, LAY.ROW_M, 'pile', '묘지'], [4.38, LAY.ROW_M, 'pile', '덱'],
+];
+const zones = () => (TEAM ? ZONES_T : ZONES);
 const ZONES = [ // [x, z, 종류, 라벨] (내 쪽 기준, 상대는 부호 반대)
   [-LAY.COL, LAY.ROW_M, 'm', ''], [0, LAY.ROW_M, 'm', '몬스터'], [LAY.COL, LAY.ROW_M, 'm', ''],
   [-LAY.SIDE_X, LAY.ROW_G, 'g', '마법'], [LAY.SIDE_X, LAY.ROW_G, 'g', '마법'],
   [-LAY.SIDE_X, LAY.ROW_M, 'pile', '묘지'], [LAY.SIDE_X, LAY.ROW_M, 'pile', '덱'],
 ];
-let matCols = null;
+let matCols = null, lastCols = null;
 function matTex(cols) {
   return canvasTex(MAT_W * MS, MAT_D * MS, (g, w, h) => {
     const P = (x, z) => [(x + MAT_W / 2) * MS, (z + MAT_D / 2) * MS];
@@ -129,7 +137,7 @@ function matTex(cols) {
       g.restore();
     };
     for (const sgn of [1, -1]) {
-      for (const [x, z, kind, label] of ZONES) zone(sgn * x, sgn * z, label, kind);
+      for (const [x, z, kind, label] of zones()) zone(sgn * x, sgn * z, label, kind);
       // 진영 문구
       const [tx, ty] = P(-sgn * 1.2, sgn * 3.85);
       g.font = `900 46px ${UI_FONT}`; g.textAlign = 'center'; g.fillStyle = gold(0.16);
@@ -156,7 +164,7 @@ function matBump() {
     g.strokeStyle = '#ffffff'; g.lineWidth = 5; rr(g, 20, 20, w - 40, h - 40, 30); g.stroke();
     g.lineWidth = 2; rr(g, 32, 32, w - 64, h - 64, 22); g.stroke();
     for (const sgn of [1, -1]) {
-      for (const [x, z] of ZONES) { const [cx, cz] = P(sgn * x, sgn * z); g.strokeStyle = '#d8d8d8'; g.lineWidth = 3; rr(g, cx - 0.46 * S, cz - 0.6 * S, 0.92 * S, 1.2 * S, 11); g.stroke(); g.fillStyle = 'rgba(0,0,0,.25)'; g.fill(); }
+      for (const [x, z] of zones()) { const [cx, cz] = P(sgn * x, sgn * z); g.strokeStyle = '#d8d8d8'; g.lineWidth = 3; rr(g, cx - 0.46 * S, cz - 0.6 * S, 0.92 * S, 1.2 * S, 11); g.stroke(); g.fillStyle = 'rgba(0,0,0,.25)'; g.fill(); }
     }
     const [, cy] = P(0, 0); g.fillStyle = '#ffffff'; g.fillRect(30, cy - 2, w - 60, 4);
     g.filter = 'none';
@@ -488,28 +496,58 @@ function buildTable() {
   emblem = mesh(eg, [M.gold, new THREE.MeshStandardMaterial({ map: emblemTex(), metalness: 0.85, roughness: 0.3 }), M.gold], 0, 0.025, 0);
   mesh(new THREE.TorusGeometry(0.46, 0.025, 12, 64).rotateX(Math.PI / 2), M.gold, 0, 0.03, 0);
 }
-export const slotPos = (kind, sgn, i) => kind === 'm' ? new THREE.Vector3(sgn * (i - 1) * LAY.COL, 0.085, sgn * LAY.ROW_M) : new THREE.Vector3(sgn * (i === 0 ? -LAY.SIDE_X : LAY.SIDE_X), 0.085, sgn * LAY.ROW_G);
-const gravePos = sgn => new THREE.Vector3(sgn * -LAY.SIDE_X, 0.02, sgn * LAY.ROW_M);
-const deckPos = sgn => new THREE.Vector3(sgn * LAY.SIDE_X, 0.02, sgn * LAY.ROW_M);
+export const slotPos = (kind, sgn, i) => TEAM
+  ? new THREE.Vector3(sgn * (kind === 'm' ? TM_X[i] : TG_X[i]), 0.085, sgn * (kind === 'm' ? LAY.ROW_M : LAY.ROW_G))
+  : kind === 'm' ? new THREE.Vector3(sgn * (i - 1) * LAY.COL, 0.085, sgn * LAY.ROW_M) : new THREE.Vector3(sgn * (i === 0 ? -LAY.SIDE_X : LAY.SIDE_X), 0.085, sgn * LAY.ROW_G);
+const gravePos = sgn => (TEAM ? new THREE.Vector3(sgn * -4.38, 0.02, sgn * LAY.ROW_M) : new THREE.Vector3(sgn * -LAY.SIDE_X, 0.02, sgn * LAY.ROW_M));
+const deckPos = sgn => (TEAM ? new THREE.Vector3(sgn * 4.38, 0.02, sgn * LAY.ROW_M) : new THREE.Vector3(sgn * LAY.SIDE_X, 0.02, sgn * LAY.ROW_M));
+// 2:2: 팀원 구역 가운데 (이름표 위치) — k=0 왼쪽 3칸, k=1 오른쪽 3칸 (상대는 거울)
+export function memberAnchor(sgn, k) {
+  const v = new THREE.Vector3(sgn * (k === 0 ? -2.42 : 2.42), 0.1, sgn * (LAY.ROW_M - 0.95));
+  v.project(cam); const r = R.domElement.getBoundingClientRect();
+  return { x: (v.x * 0.5 + 0.5) * r.width + r.left, y: (-v.y * 0.5 + 0.5) * r.height + r.top };
+}
+const boardG = new THREE.Group();
+// 1:1 ↔ 2:2 배치 바꾸기: 자리·더미를 다시 만들고 판 무늬를 다시 그림
+export function setLayout(team) {
+  if (!R || TEAM === !!team) return;
+  TEAM = !!team;
+  for (const m of [...cardMeshes.values()]) { scene.remove(m); }
+  cardMeshes.clear();
+  boardG.clear(); slotHits.length = 0;
+  for (const k of Object.keys(stacks)) delete stacks[k];
+  for (const k of Object.keys(labels)) { if (k.includes('|grave') || k.includes('|deck')) delete labels[k]; }
+  buildSlots();
+  sideBack[1] = sideBack[-1] = '';
+  matCols = null;
+  texQ.push(() => { const mb = matBump(); mb.repeat.set(1 / MAT_W, 1 / MAT_D); mb.offset.set(0.5, 0.5); const old = M.felt.bumpMap; M.felt.bumpMap = mb; M.felt.needsUpdate = true; if (old) old.dispose(); });
+  texQ.push(() => { const t = matTex(lastCols); t.repeat.set(1 / MAT_W, 1 / MAT_D); t.offset.set(0.5, 0.5); const old = M.felt.map; M.felt.map = t; M.felt.needsUpdate = true; if (old) old.dispose(); shadowDirty = true; });
+}
 const slotRim = ringGeo(0.88, 1.14, 0.1, 0.035, 0.025, 0.006);
 const slotHitGeo = new THREE.PlaneGeometry(0.9, 1.16).rotateX(-Math.PI / 2);
 const trayGeo = ringGeo(0.92, 1.18, 0.12, 0.06, 0.04, 0.008);
 
-function buildBoard() {
+function buildSlots() {
+  scene.add(boardG);
   for (const sgn of [1, -1]) {
-    for (let i = 0; i < 3; i++) addSlot('m', sgn, i);
-    for (let i = 0; i < 2; i++) addSlot('g', sgn, i);
+    for (let i = 0; i < (TEAM ? 6 : 3); i++) addSlot('m', sgn, i);
+    for (let i = 0; i < (TEAM ? 4 : 2); i++) addSlot('g', sgn, i);
     // 묘지/덱 트레이 + 카드 더미
     for (const [k, pos] of [['grave', gravePos(sgn)], ['deck', deckPos(sgn)]]) {
-      mesh(trayGeo, M.darkMetal, pos.x, 0.0, pos.z, scene, false);
-      mesh(ringGeo(0.95, 1.21, 0.13, 0.015, 0.045, 0.004), M.gold, pos.x, 0.0, pos.z, scene, false);
+      mesh(trayGeo, M.darkMetal, pos.x, 0.0, pos.z, boardG, false);
+      mesh(ringGeo(0.95, 1.21, 0.13, 0.015, 0.045, 0.004), M.gold, pos.x, 0.0, pos.z, boardG, false);
       const side = M.stackSide;
       const st = new THREE.Mesh(new RoundedBoxGeometry(CARD_W, 1, CARD_H, 2, 0.02), [side, side, new THREE.MeshStandardMaterial({ map: backT, roughness: 0.45 }), side, side, side]);
-      st.position.copy(pos); st.scale.y = 0.001; st.visible = false; st.castShadow = true; scene.add(st);
+      st.position.copy(pos); st.scale.y = 0.001; st.visible = false; st.castShadow = true; boardG.add(st);
       stacks[`${sgn}|${k}`] = st;
       const lb = textSprite(k === 'grave' ? '묘지' : '덱', { size: 0.2, color: k === 'grave' ? '#d6c4ff' : '#ffe7a8' });
-      lb.position.set(pos.x, 0.5, pos.z); scene.add(lb); labels[`${sgn}|${k}`] = lb;
+      lb.position.set(pos.x, 0.5, pos.z); boardG.add(lb); labels[`${sgn}|${k}`] = lb;
     }
+  }
+}
+function buildBoard() {
+  buildSlots();
+  for (const sgn of [1, -1]) {
     // 턴 표시 빛줄기 (내 턴에 금빛으로 켜짐)
     for (const zOff of [LAY.ROW_G + 0.78, 5.32]) {
       const sm = new THREE.MeshStandardMaterial({ color: '#2a1a08', emissive: '#ffc25a', emissiveIntensity: 0, roughness: 0.4, metalness: 0.5 });
@@ -521,9 +559,9 @@ function buildBoard() {
 }
 function addSlot(kind, sgn, i) {
   const p = slotPos(kind, sgn, i);
-  mesh(slotRim, kind === 'm' ? M.gold : M.brass, p.x, 0.0, p.z, scene, false);
+  mesh(slotRim, kind === 'm' ? M.gold : M.brass, p.x, 0.0, p.z, boardG, false);
   const hit = new THREE.Mesh(slotHitGeo, new THREE.MeshBasicMaterial({ visible: false }));
-  hit.position.set(p.x, 0.08, p.z); hit.userData = { slotHit: true, sgn, kind, slot: i }; scene.add(hit); slotHits.push(hit);
+  hit.position.set(p.x, 0.08, p.z); hit.userData = { slotHit: true, sgn, kind, slot: i }; boardG.add(hit); slotHits.push(hit);
 }
 
 /* ---------------- 장식 ---------------- */
@@ -1089,6 +1127,7 @@ function setStack(sgn, k, n) {
 export function sync(v, meIdx) {
   shadowDirty = true;
   me = meIdx;
+  setLayout(v.mode === 'team');
   if (v.backs) setSkins({ back: v.backs[meIdx], table: (v.tables || [])[meIdx] }, { back: v.backs[1 - meIdx], table: (v.tables || [])[1 - meIdx] });
   const seen = new Set();
   (v.sides || []).forEach((sd, s) => {
@@ -1137,7 +1176,8 @@ export function setSkins(cos, op) {
   const key = mt + '|' + ot;
   if (matCols !== key && M.felt) {
     matCols = key;
-    texQ.push(() => { const t = matTex({ me: tableCols(mt, true), op: tableCols(ot, false) }); t.repeat.set(1 / MAT_W, 1 / MAT_D); t.offset.set(0.5, 0.5); const old = M.felt.map; M.felt.map = t; M.felt.needsUpdate = true; if (old) old.dispose(); shadowDirty = true; });
+    lastCols = { me: tableCols(mt, true), op: tableCols(ot, false) };
+    texQ.push(() => { const t = matTex(lastCols); t.repeat.set(1 / MAT_W, 1 / MAT_D); t.offset.set(0.5, 0.5); const old = M.felt.map; M.felt.map = t; M.felt.needsUpdate = true; if (old) old.dispose(); shadowDirty = true; });
   }
 }
 export function clearBoard() { sync({ sides: [] }, me); targets.clear(); selectedIid = null; }

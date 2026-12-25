@@ -197,7 +197,23 @@ $('#m-coupon').onclick = async () => {
 };
 
 /* ================= 메뉴 ================= */
-$('#m-battle').onclick = () => { sfx('click'); show('lobby'); };
+$('#m-battle').onclick = () => { sfx('click'); show('lobby'); renderLive(); };
+// 👀 관전: 지금 진행 중인 경기 목록
+async function renderLive() {
+  const box = $('#lb-live'); if (!box) return;
+  let G = []; try { G = (await api('/api/live')).games; } catch (e) { box.textContent = e.message; return; }
+  box.innerHTML = '';
+  if (!G.length) return box.append(h('div', { class: 'dim small' }, '지금 진행 중인 경기가 없어요'));
+  for (const g of G) box.append(h('div', { class: 'live-row' },
+    h('span', { class: 'live-tag' }, g.tourney ? '🏆' : g.mode === 'team' ? '👥' : g.ai ? '🤖' : g.quick ? '⚡' : '⚔'),
+    h('b', { class: 'grow' }, `${g.names[0]}  vs  ${g.names[1]}`),
+    h('span', { class: 'dim small' }, g.phase === 'battle' ? `${g.scores[0]} : ${g.scores[1]} · ${g.turnNo}턴` : { rps: '가위바위보', draw: '카드 뽑는 중', place: '배치 중' }[g.phase] || ''),
+    g.specs ? h('span', { class: 'small' }, `👀${g.specs}`) : '',
+    h('button', { class: 'teal xs', onclick: () => spectate(g.code) }, '관전')));
+}
+function spectate(code) { socket.emit('room:spectate', { code }, r => { if (r.error) toast(r.error, true); else { sfx('click'); toast('👀 관전을 시작해요'); } }); }
+$('#lb-live-r').onclick = renderLive;
+$('#spec-out').onclick = () => leaveGame();
 $('#m-shop').onclick = () => { sfx('click'); openShop(); };
 $('#m-coll').onclick = () => { sfx('click'); openColl('coll'); };
 $('#m-deck').onclick = () => { sfx('click'); openColl('deck'); };
@@ -216,6 +232,7 @@ function connect() {
   socket = io({ auth: { token } });
   socket.on('game:state', (v, fx) => onState(v, fx));
   socket.on('game:emote', m => { if (cur === 'game') showEmote(m); });
+  socket.on('quick:found', m => { clearInterval(quickT); if (quickModal) { quickModal.remove(); quickModal = null; } sfx('fanfare'); toast(`⚡ 매칭! 상대: ${m.op}`); });
   socket.on('notify', onNotify);
   socket.on('tourney:update', () => { if (cur === 'tour') renderTour(); });
   socket.on('connect_error', e => { if (e.message === 'auth') { toast('다시 로그인해주세요', true); $('#btn-logout').click(); } });
@@ -242,6 +259,23 @@ function modal(title, body, btns = [['확인', 'gold']]) {
   return ov;
 }
 $('#lb-back').onclick = () => show('menu');
+// ⚡ 빠른 결투
+let quickModal = null, quickT = null;
+function quickStart() {
+  sfx('click');
+  socket.emit('quick:join', {}, r => {
+    if (r.error) return toast(r.error, true);
+    if (r.found) return toast(`⚡ 매칭! 상대: ${r.op}`);
+    const t0 = Date.now(), sec = h('b', {}, '0'), q = h('span', { class: 'dim small' }, ''), aiB = h('button', { class: 'teal hidden', onclick: () => { quickStop(); socket.emit('room:ai', { level: 'normal' }, x => { if (x.error) toast(x.error, true); }); } }, '🤖 기다리는 동안 AI(보통)와 하기');
+    quickModal = modal('⚡ 빠른 결투', h('div', { class: 'qm' }, h('div', { class: 'qm-spin' }, '⚔'), h('div', {}, '상대를 찾는 중… ', sec, '초'), q, aiB), [['취소', 'ghost', () => quickStop()]]);
+    clearInterval(quickT);
+    quickT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); sec.textContent = s; if (s >= 20) aiB.classList.remove('hidden');
+      if (s % 3 === 0) socket.emit('quick:count', {}, x => { q.textContent = x && x.queue > 1 ? `대기 중 ${x.queue}명` : '다른 사람이 빠른 결투를 누르면 바로 시작해요'; }); }, 1000);
+  });
+}
+function quickStop() { clearInterval(quickT); socket.emit('quick:leave', {}); if (quickModal) { quickModal.remove(); quickModal = null; } }
+$('#lb-quick').onclick = quickStart;
+$('#m-quick').onclick = () => { show('lobby'); quickStart(); };
 $('#lb-create').onclick = () => socket.emit('room:create', {}, r => { if (r.error) toast(r.error, true); });
 $('#lb-team').onclick = () => socket.emit('room:create', { mode: 'team' }, r => { if (r.error) toast(r.error, true); });
 $('#rm-swap').onclick = () => socket.emit('room:team', {}, r => { if (r.error) toast(r.error, true); });
@@ -283,7 +317,22 @@ function onState(v, fx) {
   chain = chain.then(() => { combo = [0, 0]; return B.playFx(fx || [], myIdx); }).then(() => { B.sync(v, myIdx); renderHud(v); renderTeamCtl(v); }).catch(e => console.error(e));
 }
 // 2:2 — 이번 턴 누가 조종하는지
+// 2:2: 각 팀원 구역 위 이름표 (지금 조종 중인 사람은 반짝)
+function renderMemberTags(v) {
+  let box = $('#mtags'); if (!box) { box = h('div', { id: 'mtags' }); $('#scr-game').append(box); }
+  box.innerHTML = '';
+  if (v.mode !== 'team' || !v.teamNames || cur !== 'game') return;
+  for (const side of [0, 1]) for (const k of [0, 1]) {
+    const nm = v.teamNames[side][k]; if (!nm) continue;
+    const sgn = side === myIdx ? 1 : -1, p = B.memberAnchor(sgn, k);
+    const ctl = v.phase === 'battle' && v.ctlK && v.ctlK[side] === k && (v.turn === side || (v.teamWait && side === myIdx));
+    box.append(h('div', { class: `mtag t${side === myIdx ? 'me' : 'op'}${ctl ? ' ctl' : ''}${side === myIdx && k === v.myK ? ' mine' : ''}`, style: `left:${p.x}px;top:${p.y}px` }, ctl ? '🎮 ' : '', nm, side === myIdx && k === v.myK ? ' (나)' : ''));
+  }
+}
+addEventListener('resize', () => view && renderMemberTags(view));
+setInterval(() => { if (cur === 'game' && view && view.mode === 'team') renderMemberTags(view); }, 700);
 function renderTeamCtl(v) {
+  renderMemberTags(v);
   const el = $('#team-ctl');
   if (v.mode !== 'team' || v.phase !== 'battle') return el.classList.add('hidden');
   el.classList.remove('hidden');
@@ -310,7 +359,11 @@ function speedLines(n = 26) {
   return w;
 }
 // 점수 핍 (연출 중 실시간으로도 올라감)
-function setPips(el, n) { const old = +(el.dataset.n || 0); el.dataset.n = n; el.innerHTML = ''; for (let i = 0; i < CS.META.rules.WIN_SCORE; i++) el.append(h('div', { class: 'pip' + (i < n ? ' on' : '') + (i < n && i >= old && old <= n && cur === 'game' && el.dataset.init ? ' pop' : '') })); el.dataset.init = 1; }
+const winS = () => (view && view.winScore) || CS.META.rules.WIN_SCORE;
+const slotK = (kind, slot) => (kind === 'm' ? (slot < 3 ? 0 : 1) : (slot < 2 ? 0 : 1));
+const isTeam = () => view && view.mode === 'team';
+const myPending = v => v.pending && v.pending.side === myIdx && (v.mode !== 'team' || slotK('m', v.pending.slot) === v.myK);
+function setPips(el, n) { const old = +(el.dataset.n || 0); el.dataset.n = n; el.innerHTML = ''; for (let i = 0; i < winS(); i++) el.append(h('div', { class: 'pip' + (i < n ? ' on' : '') + (i < n && i >= old && old <= n && cur === 'game' && el.dataset.init ? ' pop' : '') })); el.dataset.init = 1; }
 let combo = [0, 0];
 const COMBO = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUADRA KILL', 'PENTA KILL'];
 async function onFxEvent(f) {
@@ -345,7 +398,7 @@ async function onFxEvent(f) {
     case 'death': {
       // 쓰러진 카드마다 상대에게 1점 — 한 번에 여러 장이면 콤보!
       const n = ++combo[f.side], scorer = 1 - f.side, el = $(scorer === myIdx ? '#h-me-pips' : '#h-op-pips');
-      setPips(el, Math.min(CS.META.rules.WIN_SCORE, +(el.dataset.n || 0) + 1));
+      setPips(el, Math.min(winS(), +(el.dataset.n || 0) + 1));
       const good = f.side !== myIdx, big = n >= 2;
       fxNode('ko ' + (good ? 'good' : 'bad') + (big ? ' combo' : ''), big ? 1300 : 1000,
         big ? h('div', { class: 'combo-txt' }, COMBO[Math.min(n, 5)] || `${n} KILL`) : '',
@@ -372,9 +425,9 @@ function renderHud(v) {
   $('#h-me-name').innerHTML = ''; $('#h-me-name').append(P[myIdx].title ? h('span', { class: 'ttl' }, P[myIdx].title) : '', P[myIdx].name, ' (나)', v.tourney ? h('span', { class: 'tour-tag' }, '🏆 ' + v.tourney) : '');
   $('#h-op-name').innerHTML = ''; $('#h-op-name').append(P[1 - myIdx] && P[1 - myIdx].title ? h('span', { class: 'ttl' }, P[1 - myIdx].title) : '', P[1 - myIdx] ? P[1 - myIdx].name : '?', P[1 - myIdx] && !P[1 - myIdx].connected ? h('span', { class: 'off' }, '연결 끊김') : '');
   const pips = setPips;
-  BGM.setIntensity(Math.max(me.score, op.score) >= CS.META.rules.WIN_SCORE - 1 ? 2 : 1);
+  BGM.setIntensity(Math.max(me.score, op.score) >= winS() - 1 ? 2 : 1);
   BGM.setOpen(v.phase !== 'battle' || v.turn === myIdx);
-  const _unused = (el, n) => { const old = +(el.dataset.n || 0); el.dataset.n = n; el.innerHTML = ''; for (let i = 0; i < CS.META.rules.WIN_SCORE; i++) el.append(h('div', { class: 'pip' + (i < n ? ' on' : '') + (i < n && i >= old && old <= n && cur === 'game' && el.dataset.init ? ' pop' : '') })); el.dataset.init = 1; };
+  const _unused = (el, n) => { const old = +(el.dataset.n || 0); el.dataset.n = n; el.innerHTML = ''; for (let i = 0; i < winS(); i++) el.append(h('div', { class: 'pip' + (i < n ? ' on' : '') + (i < n && i >= old && old <= n && cur === 'game' && el.dataset.init ? ' pop' : '') })); el.dataset.init = 1; };
   pips($('#h-me-pips'), me.score); pips($('#h-op-pips'), op.score);
   const cnt = s => Array.isArray(s) ? s.length : s;
   $('#h-me-sub').textContent = `덱 ${me.deckM}/${me.deckG} · 예비 ${cnt(me.reserveM)}/${cnt(me.reserveG)} · 묘지 ${me.grave.length}`;
@@ -410,10 +463,16 @@ function renderHud(v) {
   renderLog(v);
   if (hoverHit) onHoverCard(hoverHit);
   if (v.phase === 'over' && !overShown) showOver(v);
+  // 관전 모드: 조작 UI 숨기고 관전 표시줄만
+  const sp = !!v.spectator;
+  $('#spec-bar').classList.toggle('hidden', !sp); if (sp) $('#spec-n').textContent = v.specCount > 1 ? `함께 보는 사람 ${v.specCount}명` : '';
+  for (const sel0 of ['#b-pass', '#b-surr', '#b-draw', '#b-emote']) { const el = $(sel0); if (el) el.style.display = sp ? 'none' : (sel0 === '#b-pass' && v.phase !== 'battle' ? 'none' : ''); }
+  if (sp) { $('#phase-panel').classList.add('hidden'); $('#tray-wrap').classList.add('hidden'); $('#action-panel').classList.add('hidden'); $('#hint').textContent = '👀 관전 중 — 카드를 우클릭(길게 누르기)하면 자세히 볼 수 있어요'; }
 }
 
 function renderPhasePanel(v) {
   const pp = $('#phase-panel'); pp.innerHTML = '';
+  if (v.spectator) { pp.classList.add('hidden'); return; }
   const me = v.sides[myIdx], op = v.sides[1 - myIdx];
   if (v.phase === 'rps') {
     pp.classList.remove('hidden');
@@ -438,21 +497,23 @@ function renderPhasePanel(v) {
         h('button', { class: 'danger', disabled: dm >= N, onclick: () => pull('m') }, `⚔ 몬스터 소환 ${dm}/${N}`),
         h('button', { class: 'teal', disabled: dg >= N, onclick: () => pull('g') }, `✦ 마법 소환 ${dg}/${N}`),
         h('button', { class: 'ghost', disabled: dm >= N && dg >= N, onclick: autoPull }, '⚡ 한번에')),
-      h('div', { class: 'ps dim' }, `상대: 몬스터 ${op.drawnM}/${N} · 마법 ${op.drawnG}/${N}`));
+      v.mode === 'team' && me.mate ? h('div', { class: 'ps' }, `🤝 팀원 ${v.teamNames[myIdx][1 - v.myK]}: 몬스터 ${me.mate.drawnM}/${N} · 마법 ${me.mate.drawnG}/${N}`) : '',
+      h('div', { class: 'ps dim' }, v.mode === 'team' ? `상대 팀 합계: 몬스터 ${op.drawnM}/${N * 2} · 마법 ${op.drawnG}/${N * 2}` : `상대: 몬스터 ${op.drawnM}/${N} · 마법 ${op.drawnG}/${N}`));
   } else if (v.phase === 'place') {
     pp.classList.remove('hidden');
     const nm = placeSel.m.size, ng = placeSel.g.size;
     const needM = Math.min(3, me.drawnM.length || 3), needG = Math.min(2, me.drawnG.length || 2);
-    if (me.placed) pp.append(h('div', { class: 'pt px' }, '배치 완료!'), h('div', { class: 'ps' }, '상대가 배치하는 중…'));
+    if (me.placed) pp.append(h('div', { class: 'pt px' }, '배치 완료!'), h('div', { class: 'ps' }, v.mode === 'team' && v.placer === myIdx && me.placedBy && !me.placedBy.every(Boolean) ? `팀원 ${v.teamNames[myIdx][1 - v.myK]} 님이 배치하는 중…` : '상대가 배치하는 중…'));
     else {
-      pp.append(h('div', { class: 'pt px' }, '필드에 낼 카드를 고르세요'),
+      pp.append(h('div', { class: 'pt px' }, v.mode === 'team' ? `내 자리(${v.myK === 0 ? '왼쪽' : '오른쪽'} 3칸)에 낼 카드를 고르세요` : '필드에 낼 카드를 고르세요'),
         h('div', { class: 'ps' }, `몬스터 ${nm}/${needM} · 마법 ${ng}/${needG} — 남은 카드는 예비 카드가 됩니다`));
       if (v.placer === myIdx) pp.append(h('button', { class: 'gold', disabled: nm !== needM || ng !== needG, onclick: confirmPlace }, '✔ 배치 확정'));
       else pp.append(h('div', { class: 'ps dim' }, '상대가 먼저 배치하는 중… (미리 골라두세요)'));
     }
   } else if (v.phase === 'battle' && v.pending) {
     pp.classList.remove('hidden');
-    if (v.pending.side === myIdx) pp.append(h('div', { class: 'pt px' }, '몬스터가 쓰러졌다!'), h('div', { class: 'ps' }, '아래 예비 몬스터 중 하나를 골라 빈자리에 내보내세요'));
+    if (myPending(v)) pp.append(h('div', { class: 'pt px' }, '몬스터가 쓰러졌다!'), h('div', { class: 'ps' }, '아래 예비 몬스터 중 하나를 골라 빈자리에 내보내세요'));
+    else if (v.pending.side === myIdx) pp.append(h('div', { class: 'ps' }, `팀원 ${v.teamNames[myIdx][slotK('m', v.pending.slot)]} 님이 새 몬스터를 고르는 중…`));
     else pp.append(h('div', { class: 'ps' }, '상대가 새 몬스터를 고르는 중…'));
   } else pp.classList.add('hidden');
 }
@@ -510,6 +571,7 @@ function trayCard(id, label, kind, opts = {}) {
   return w;
 }
 function renderTray(v) {
+  if (v.spectator) { $('#tray-wrap').classList.add('hidden'); return; }
   const me = v.sides[myIdx];
   const wrap = $('#tray-wrap'), tray = $('#tray'), title = $('#tray-title');
   let items = [], ttl = '', key = '';
@@ -551,7 +613,7 @@ function renderTray(v) {
     });
     trayEls = next; tray.replaceChildren(frag);
   }
-  tray.classList.toggle('pick-now', v.phase === 'battle' && !!v.pending && v.pending.side === myIdx);
+  tray.classList.toggle('pick-now', v.phase === 'battle' && myPending(v));
   requestAnimationFrame(() => document.documentElement.style.setProperty('--trayH', wrap.offsetHeight + 'px'));
 }
 let seenTray = new Set(), trayEls = new Map();
@@ -566,6 +628,7 @@ function togglePlace(kind, i) {
 }
 function useReserve(kind, i) {
   const v = view;
+  if (v.pending && v.pending.side === myIdx && !myPending(v)) return toast('팀원이 새 몬스터를 고르는 중이에요', true);
   if (v.pending && v.pending.side === myIdx) {
     if (kind !== 'm') return toast('먼저 몬스터를 내야 합니다', true);
     act({ type: 'replace', idx: i }); return;
@@ -584,6 +647,7 @@ function clearSel() {
 function findInst(side, kind, slot) { const s = view.sides[side]; return s && s.field[kind][slot]; }
 function onBoardPick(hit) {
   const v = view; if (!v || !v.sides || !v.sides.length) return;
+  if (v.spectator) { if (hit && hit.iid && !hit.hidden) openViewerByHit(hit); return; }   // 관전 중엔 보기만
   if (hit && hit.lever) { if (v.phase === 'draw' && hit.side === myIdx) pull(hit.lever); else if (v.phase === 'draw') toast('상대의 소환 오브입니다'); return; }
   if (!hit || !hit.iid) { clearSel(); return; }
   if (targeting) {
@@ -613,6 +677,7 @@ function startTargeting(t) {
   renderHint(view);
 }
 function selectOwn(hit) {
+  if (isTeam() && slotK(hit.kind, hit.slot) !== view.myK) { const inst = findInst(myIdx, hit.kind, hit.slot); toast(`팀원 ${view.teamNames[myIdx][1 - view.myK]} 님의 카드예요 (자세히 보기만 가능)`); if (inst) openViewer(CS.CARDS.get(inst.cardId), inst); return; }
   sfx('click');
   const inst = findInst(myIdx, hit.kind, hit.slot); if (!inst) return;
   const card = CS.CARDS.get(inst.cardId) || { name: '?' };
@@ -682,6 +747,12 @@ function showOver(v) {
   overShown = true;
   BGM.stop(); setTimeout(() => { if (cur === 'game' || cur === 'menu') BGM.play('menu'); }, 3500);
   const draw = v.winner === -1 || v.draw, win = !draw && v.winner === myIdx;
+  if (v.spectator) {
+    const op0 = $('#over-panel'); op0.innerHTML = ''; op0.classList.remove('hidden');
+    op0.append(h('div', { class: 'ot px', style: 'color:#ffd77a' }, draw ? '🤝 무승부' : `🏆 ${v.players[v.winner] ? v.players[v.winner].name : ''} 승리!`), h('div', {}, v.overReason),
+      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { op0.classList.add('hidden'); $('#over-back').classList.remove('hidden'); } }, '필드 보기'), h('button', { class: 'gold', onclick: leaveGame }, '로비로')));
+    sfx('fanfare'); return;
+  }
   sfx(win ? 'fanfare' : draw ? 'revive' : 'lose');
   const big = draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT';
   const fl = fxNode('over ' + (draw ? 'draw' : win ? 'win' : 'lose'), 3200, h('div', { class: 'ov-rays' }), h('div', { class: 'ov-txt', 'data-t': big }, big));
@@ -689,6 +760,7 @@ function showOver(v) {
   const op = $('#over-panel'); op.innerHTML = ''; op.classList.add('hidden'); setTimeout(() => op.classList.remove('hidden'), 1800);
   op.append(h('div', { class: 'ot px', style: `color:${draw ? '#bfe3ff' : win ? '#ffd77a' : '#ff8a7a'}` }, draw ? '🤝 무승부' : win ? '🏆 승리!' : '패배…'),
     h('div', {}, v.overReason),
+    v.tourney && draw ? h('div', { class: 'tour-rematch' }, '🔁 토너먼트는 무승부면 둘 다 탈락이 아니라 재경기예요! 잠시 뒤 새 경기방으로 자동 입장합니다') : '',
     h('div', { class: 'coins rw-total' }, `+💰 ${v.rewards ? v.rewards[myIdx] : 0}`),
     v.rewardDetail && v.rewardDetail.length ? h('div', { class: 'rw-list' }, ...v.rewardDetail.map(([l, c]) => h('div', { class: 'rw-it' }, h('span', {}, l), h('b', {}, c >= 0 ? `+${c}` : `${c}`)))) : '',
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => { op.classList.add('hidden'); $('#over-back').classList.remove('hidden'); } }, '필드 보기'), h('button', { class: 'gold', onclick: leaveGame }, '로비로'),
@@ -961,12 +1033,35 @@ async function openPack(p, ticket = false) {
 }
 
 /* ================= 컬렉션 / 덱 ================= */
-let deckEdit = null, collFilter = 'all', collMode = 'coll', collQ = '';
+let deckEdit = null, collFilter = 'all', collMode = 'coll', collQ = '', editSlot = 0;
+// 📁 덱 프리셋 줄: 칸 고르기 · 새 덱 · 이름 바꾸기 · 지우기 · 이 덱으로 대전
+function renderPresets() {
+  const box = $('#dk-presets'); if (!box) return; box.innerHTML = '';
+  const D = ME.decks || [], MAXP = CS.META.rules.DECK_PRESETS || 8;
+  const dirty = () => { const d = D[editSlot]; return !d || d.monsters.join() !== deckEdit.monsters.join() || d.magics.join() !== deckEdit.magics.join(); };
+  const go = async i => {
+    if (i === editSlot) return;
+    if (dirty() && !confirm('지금 덱에 저장 안 한 변경이 있어요. 버리고 다른 덱으로 갈까요?')) return;
+    if (!D[i]) { try { ME = (await api('/api/decks/use', { body: { slot: i } })).user; } catch (e) { return toast(e.message, true); } }
+    editSlot = i; const d = ME.decks[i]; deckEdit = { monsters: d.monsters.slice(), magics: d.magics.slice() }; sfx('flip'); renderColl();
+  };
+  D.forEach((d, i) => { if (d) box.append(h('button', { class: 'dkp' + (i === editSlot ? ' on' : '') + (i === ME.deckSlot ? ' act' : ''), title: i === ME.deckSlot ? '대전에 쓰는 덱' : '', onclick: () => go(i) }, i === ME.deckSlot ? '⚔ ' : '', d.name, h('small', {}, ` ${d.monsters.length + d.magics.length}`))); });
+  const free = [...Array(MAXP).keys()].find(i => !D[i]);
+  if (free != null) box.append(h('button', { class: 'dkp add', onclick: () => go(free) }, '＋ 새 덱'));
+  const cur0 = D[editSlot];
+  box.append(h('div', { class: 'dkp-tools' },
+    h('button', { class: 'ghost xs', onclick: async () => { const n = prompt('덱 이름', cur0 ? cur0.name : ''); if (!n) return; try { ME = (await api('/api/decks/rename', { body: { slot: editSlot, name: n } })).user; renderColl(); } catch (e) { toast(e.message, true); } } }, '✏ 이름'),
+    h('button', { class: 'ghost xs', onclick: async () => { if (!confirm(`[${cur0 ? cur0.name : ''}] 덱을 지울까요?`)) return; try { ME = (await api('/api/decks/delete', { body: { slot: editSlot } })).user; editSlot = ME.deckSlot; deckEdit = { monsters: ME.deck.monsters.slice(), magics: ME.deck.magics.slice() }; renderColl(); } catch (e) { toast(e.message, true); } } }, '🗑 지우기'),
+    editSlot !== ME.deckSlot ? h('button', { class: 'teal xs', onclick: async () => {
+      if (dirty()) return toast('먼저 💾 덱 저장을 눌러 주세요', true);
+      try { const r = await api('/api/decks/use', { body: { slot: editSlot } }); ME = r.user; toast(r.ready ? `⚔ 이제 [${ME.decks[editSlot].name}] 덱으로 대전해요` : '이 덱은 아직 카드가 부족해서 대전할 수 없어요', !r.ready); renderColl(); } catch (e) { toast(e.message, true); } } }, '⚔ 이 덱으로 대전') : h('span', { class: 'small dkp-act' }, '⚔ 대전에 쓰는 덱')));
+}
 async function openColl(mode) {
   if (mode) collMode = mode;
   show('coll');
   await refreshMe();
   if (!PACKS.length) { try { PACKS = (await api('/api/packs')).packs; } catch (e) {} }
+  editSlot = ME.deckSlot || 0;
   deckEdit = { monsters: ME.deck.monsters.slice(), magics: ME.deck.magics.slice() };
   setCollMode(collMode);
 }
@@ -1069,11 +1164,12 @@ function renderColl() {
   };
   list(deckEdit.monsters, $('#dk-m'), $('#dk-mc'));
   list(deckEdit.magics, $('#dk-g'), $('#dk-gc'));
+  renderPresets();
   const tot = deckEdit.monsters.length + deckEdit.magics.length, MX = CS.META.rules.DECK_MAX;
   $('#dk-tot').textContent = `${tot} / ${MX}장`; $('#dk-tot').style.color = tot >= MX ? '#ffd75e' : '#cfe8ff';
 }
 $('#dk-save').onclick = async () => {
-  try { const r = await api('/api/deck', { body: deckEdit }); ME = r.user; toast(r.ready ? '덱 저장 완료! 대전 가능' : '저장했지만 몬스터·마법 각각 5장 이상이어야 대전할 수 있어요'); sfx('coin'); renderColl(); }
+  try { const r = await api('/api/deck', { body: { ...deckEdit, slot: editSlot, name: ((ME.decks || [])[editSlot] || {}).name } }); ME = r.user; toast(!r.ready ? '저장했지만 몬스터·마법 각각 5장 이상이어야 대전할 수 있어요' : r.active ? '덱 저장 완료! 이 덱으로 대전해요' : '덱 저장 완료! (대전에 쓰려면 ⚔ 이 덱으로 대전)'); sfx('coin'); renderColl(); }
   catch (e) { toast(e.message, true); }
 };
 $('#dk-auto').onclick = () => {
@@ -1246,22 +1342,29 @@ async function renderTour() {
     const box = h('div', { class: 'panel tour-card ' + t.status },
       h('div', { class: 'row wrap' }, h('h3', { class: 'px', style: 'margin:0' }, `🏆 ${t.name}`),
         h('span', { class: 'tour-st' }, { open: '참가 모집 중', running: '진행 중', done: '종료' }[t.status]),
-        h('span', { class: 'dim' }, `${t.players.length}/${t.size}명 · 참가비 💰${t.fee} · 우승 상금 💰${t.prizeCoins}${t.prizeCardName ? ' + 🃏' + t.prizeCardName : ''}`),
+        h('span', { class: 'dim' }, `${t.players.length}/${t.size}명 · 참가비 💰${t.fee}`),
+        h('span', { class: 'tour-rule' }, `🎯 ${t.winScore || 5}점내기`),
         h('span', { class: 'grow' }),
         t.status === 'open' ? (inn ? h('button', { class: 'ghost', onclick: async () => { try { ME = (await api(`/api/tourneys/${t.id}/leave`, { body: {} })).user; updateTop(); renderTour(); } catch (e) { toast(e.message, true); } } }, '참가 취소')
           : h('button', { class: 'gold', onclick: async () => { try { ME = (await api(`/api/tourneys/${t.id}/join`, { body: {} })).user; updateTop(); sfx('coin'); toast('참가 신청 완료! 시작하면 알림이 와요'); renderTour(); } catch (e) { toast(e.message, true); } } }, '참가 신청')) : ''),
-      t.champion ? h('div', { class: 'tour-champ' }, `👑 우승: ${t.champion}`) : '',
+      h('div', { class: 'tour-prizes' },
+        h('span', { class: 'tp g1' }, `🥇 우승 💰${t.prizeCoins}${t.prizeCardName ? ' + 🃏' + t.prizeCardName : ''}`),
+        h('span', { class: 'tp g2' }, `🥈 준우승 💰${t.prize2}${t.prize2CardName ? ' + 🃏' + t.prize2CardName : ''}`),
+        h('span', { class: 'tp g3' }, `🥉 3위(2명) 💰${t.prize3}${t.prize3CardName ? ' + 🃏' + t.prize3CardName : ''}`),
+        h('span', { class: 'tp gp' }, `🎗 참가상 💰${t.partCoins}`)),
+      t.places ? h('div', { class: 'tour-champ' }, `👑 우승 ${t.places[1] || '-'}  ·  🥈 ${t.places[2] || '-'}  ·  🥉 ${(t.places[3] || []).join(', ') || '-'}`) : t.champion ? h('div', { class: 'tour-champ' }, `👑 우승: ${t.champion}`) : '',
       t.status === 'open' ? h('div', { class: 'dim small' }, '참가자: ' + (t.players.map(p => p.name).join(', ') || '아직 없음')) : '');
     if (t.rounds && t.rounds.length) {
       const br = h('div', { class: 'bracket' });
-      const total = Math.log2((t.rounds[0].length || 1) * 2);
+      let total = 0; for (let n0 = t.players.length; n0 > 1; n0 = Math.ceil(n0 / 2)) total++;   // 전체 라운드 수 (홀수면 1명 부전승)
       t.rounds.forEach((r, ri) => {
         const col = h('div', { class: 'br-col' }, h('div', { class: 'br-h' }, ri === total - 1 ? '결승' : ri === total - 2 ? '준결승' : `${ri + 1}라운드`));
         r.forEach(m => {
           const me = (m.a && m.a.uid === ME.id) || (m.b && m.b.uid === ME.id);
           const pl = p => h('div', { class: 'br-p' + (p && m.w === p.uid ? ' win' : m.w && p ? ' lose' : '') + (p && p.uid === ME.id ? ' me' : '') }, p ? p.name : '— 부전승 —');
           col.append(h('div', { class: 'br-m' + (me ? ' mine' : '') }, pl(m.a), pl(m.b),
-            me && !m.w && m.code ? h('button', { class: 'gold xs', onclick: () => joinCode(m.code) }, '⚔ 경기 입장') : ''));
+            me && !m.w && m.code ? h('button', { class: 'gold xs', onclick: () => joinCode(m.code) }, '⚔ 경기 입장') : '',
+            !me && !m.w && m.code && (t.live || []).includes(m.code) ? h('button', { class: 'teal xs', onclick: () => spectate(m.code) }, '👀 관전') : ''));
         });
         br.append(col);
       });
@@ -1617,14 +1720,21 @@ async function adminLoad() {
 async function renderAdminTour() {
   const b = $('#ad-body'); b.innerHTML = '';
   let T = []; try { T = (await api('/api/tourneys')).tourneys; } catch (e) { return adminErr(e); }
-  const f = { name: '해피 컵', size: 8, fee: 0, prizeCoins: 1000, prizeCard: '' };
+  const f = { name: '해피 컵', size: 8, fee: 0, prizeCoins: 1000, prizeCard: '', prize2: 500, prize3: 250, partCoins: 100, prize2Card: '', prize3Card: '', winScore: 5 };
+  const cardSel = k => sel_([['', '(없음)'], ...ADM_CARDS.map(c => [c.id, `${c.rarity} ${c.name}${c.limited ? ' 🎀' : ''}`])], '', v => f[k] = v);
   b.append(h('fieldset', {}, h('legend', {}, '🏆 새 토너먼트 열기'),
     h('div', { class: 'fgrid' },
       fld('이름', h('input', { value: f.name, maxlength: 30, oninput: e => f.name = e.target.value })),
       fld('정원', sel_([['4', '4명'], ['8', '8명'], ['16', '16명'], ['32', '32명']], '8', v => f.size = +v)),
       fld('참가비 💰', num(f.fee, v => f.fee = +v, 0, 1e6)),
-      fld('우승 상금 💰 (준우승 절반)', num(f.prizeCoins, v => f.prizeCoins = +v, 0, 1e7)),
-      fld('우승 상품 카드', sel_([['', '(없음)'], ...ADM_CARDS.map(c => [c.id, `${c.rarity} ${c.name}${c.limited ? ' 🎀' : ''}`])], '', v => f.prizeCard = v))),
+      fld('🎯 승리 점수 (경기 룰)', sel_([['3', '3점내기 (빠른 경기)'], ['5', '5점내기 (기본)'], ['7', '7점내기'], ['10', '10점내기 (긴 승부)']], '5', v => f.winScore = +v)),
+      fld('🥇 우승 상금 💰', num(f.prizeCoins, v => f.prizeCoins = +v, 0, 1e7)),
+      fld('🥇 우승 상품 카드', cardSel('prizeCard')),
+      fld('🥈 준우승 상금 💰', num(f.prize2, v => f.prize2 = +v, 0, 1e7)),
+      fld('🥈 준우승 상품 카드', cardSel('prize2Card')),
+      fld('🥉 3위 상금 💰 (준결승 패자 2명 각각)', num(f.prize3, v => f.prize3 = +v, 0, 1e7)),
+      fld('🥉 3위 상품 카드', cardSel('prize3Card')),
+      fld('🎗 참가상 💰 (나머지 모두)', num(f.partCoins, v => f.partCoins = +v, 0, 1e6))),
     h('div', { class: 'small dim' }, '열면 모든 접속자에게 알림이 가요. 참가자가 모이면 "시작"을 누르세요 — 대진이 자동으로 짜이고, 선수들에게 경기방 입장 알림이 갑니다. 이긴 사람은 자동으로 다음 라운드로 올라가요.'),
     h('button', { class: 'gold', onclick: async () => { try { await api('/api/admin/tourney', { body: f }); toast('토너먼트를 열었어요'); renderAdminTour(); } catch (e) { adminErr(e); } } }, '🏆 토너먼트 열기')));
   for (const t of T) {

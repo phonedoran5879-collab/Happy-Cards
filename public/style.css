@@ -789,3 +789,31 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 #tray.pick-now .tcard{animation:pickNow 1s ease-in-out infinite}
 @keyframes pickNow{50%{transform:translateY(-6px);filter:drop-shadow(0 0 10px #ffd75e)}}
 .cardv img.base:not([src]){visibility:hidden}
+/* 2:2 팀원 이름표 */
+#mtags{position:absolute;inset:0;pointer-events:none;z-index:12}
+.mtag{position:absolute;transform:translate(-50%,-50%);padding:3px 10px;border-radius:12px;font-size:12px;font-weight:900;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.5);transition:box-shadow .3s}
+.mtag.tme{background:rgba(20,70,90,.88);color:#d8f4ff}.mtag.top{background:rgba(110,20,40,.88);color:#ffe0e6}
+.mtag.mine{outline:2px solid #ffd75e}
+.mtag.ctl{background:linear-gradient(90deg,#f6c95a,#ffe9a0);color:#2a1904;animation:mtagGlow 1.2s ease-in-out infinite}
+@keyframes mtagGlow{50%{box-shadow:0 0 16px #ffd75e}}
+/* 덱 프리셋 */
+.dk-presets{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
+.dkp{padding:5px 10px;font-size:12px;font-weight:800;border-radius:8px 8px 3px 3px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,220,160,.2)}
+.dkp small{opacity:.6}.dkp.on{background:linear-gradient(180deg,#f6c95a,#b17a14);color:#2a1904}
+.dkp.act:not(.on){box-shadow:inset 0 0 0 2px #8aff9a}.dkp.add{opacity:.75}
+.dkp-tools{display:flex;gap:5px;align-items:center;width:100%;margin-top:2px}.dkp-act{color:#8aff9a;font-weight:800}
+/* 관전 */
+.live-box{margin-top:12px;padding:10px;border-radius:12px;background:rgba(80,255,200,.05);box-shadow:inset 0 0 0 1px rgba(120,255,200,.2)}
+.live-list{display:flex;flex-direction:column;gap:5px;max-height:190px;overflow-y:auto;margin-top:6px}
+.live-row{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.04)}
+.live-tag{font-size:16px}
+#spec-bar{position:absolute;top:58px;left:50%;transform:translateX(-50%);z-index:31;display:flex;gap:10px;align-items:center;padding:6px 8px 6px 16px;border-radius:16px;background:rgba(20,60,50,.92);color:#d8fff0;font-weight:900;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+#spec-bar.hidden{display:none}
+/* 토너먼트 상 */
+.tour-prizes{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.tp{padding:4px 10px;border-radius:10px;font-size:12px;font-weight:800;background:rgba(255,255,255,.05)}
+.tp.g1{box-shadow:inset 0 0 0 1px #ffd75e;color:#ffe9a0}.tp.g2{box-shadow:inset 0 0 0 1px #d8e0ea;color:#eef3f8}
+.tp.g3{box-shadow:inset 0 0 0 1px #e0a070;color:#ffd8b8}.tp.gp{box-shadow:inset 0 0 0 1px rgba(160,200,255,.5);color:#d0e4ff}
+.tour-rematch{margin:6px 0;padding:8px 12px;border-radius:10px;background:rgba(120,200,255,.12);box-shadow:inset 0 0 0 1px rgba(120,200,255,.4);font-weight:800;color:#d8efff}
+.tour-rule{padding:3px 10px;border-radius:10px;background:rgba(255,120,80,.14);box-shadow:inset 0 0 0 1px rgba(255,140,100,.45);font-weight:900;font-size:12px;color:#ffd4c0}
+.lobby-box .big{white-space:normal;min-width:0}.lobby-box #lb-quick small{font-size:12px;opacity:.85;margin-left:6px}
