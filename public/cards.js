@@ -808,7 +808,7 @@ export function cardEl(card, { inst = null, back = false, tilt = true, print = n
   const el = document.createElement('div');
   el.className = 'cardv r-' + (card ? card.rarity : 'N') + (card && card.fx ? ' cfx cfx-' + card.fx : '');
   const front = document.createElement('div'); front.className = 'face front'; el.appendChild(front);
-  const img = document.createElement('img'); img.className = 'base'; img.draggable = false; img.alt = card ? card.name : '';
+  const img = document.createElement('img'); img.className = 'base'; img.draggable = false; img.alt = '';
   front.appendChild(img);
   if (card) {
     renderCard(card, inst).then(cv => canvasUrlAsync(cv)).then(u => { img.src = u; });

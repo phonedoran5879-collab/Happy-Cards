@@ -475,7 +475,13 @@ $('#b-draw').onclick = () => { if (view && view.phase === 'battle') act({ type: 
 $('#b-surr').onclick = () => { if (view && view.phase !== 'over' && confirm('정말 항복할까요?')) act({ type: 'surrender' }); };
 
 function act(a, cb) {
-  socket.emit('game:act', a, r => { if (r && r.error) { toast(r.error, true); } cb && cb(r); });
+  socket.emit('game:act', a, r => {
+    if (r && r.error === '참가 중인 게임이 없습니다' && cur === 'game') {
+      toast('서버가 다시 시작되어 진행 중이던 판이 사라졌어요 (GitHub에 파일을 올리면 Render가 서버를 재시작해요). 로비로 돌아갑니다.', true);
+      leaveGame(); cb && cb(r); return;
+    }
+    if (r && r.error) { toast(r.error, true); } cb && cb(r);
+  });
 }
 function pull(kind) { sfx('lever'); act({ type: 'pull', kind }); }
 async function autoPull() {
@@ -545,6 +551,7 @@ function renderTray(v) {
     });
     trayEls = next; tray.replaceChildren(frag);
   }
+  tray.classList.toggle('pick-now', v.phase === 'battle' && !!v.pending && v.pending.side === myIdx);
   requestAnimationFrame(() => document.documentElement.style.setProperty('--trayH', wrap.offsetHeight + 'px'));
 }
 let seenTray = new Set(), trayEls = new Map();

@@ -927,7 +927,7 @@ function loop(now) {
   camT += dt * 0.07;
   const orbit = new THREE.Vector3(Math.sin(camT) * 11, 7.2 + Math.sin(camT * 1.7) * 0.6, Math.cos(camT) * 11);
   const asp = cam.aspect, gh = asp < 0.8 ? 9.6 : GAME_CAM.y, gz = asp < 0.8 ? 6.4 : GAME_CAM.z;
-  const game = new THREE.Vector3(mouse.x * 0.45, gh * zoom, gz * zoom + mouse.y * 0.25);
+  const game = new THREE.Vector3(0, gh * zoom, gz * zoom);          // 대전 중엔 마우스로 화면이 돌지 않음
   cam.position.copy(orbit.lerp(game, camBlend));
   if (camShake > 0.002) cam.position.add(new THREE.Vector3((Math.random() - 0.5) * camShake, (Math.random() - 0.5) * camShake, (Math.random() - 0.5) * camShake));
   cam.position.add(camPunch); if (!frozen) camPunch.multiplyScalar(0.82);
@@ -1105,7 +1105,7 @@ export function sync(v, meIdx) {
 }
 // 🎨 꾸미기: 카드 뒷면 · 테이블 (내 쪽/상대 쪽)
 const backTexCache = new Map(), bodyMatCache = new Map();
-let sideBack = { 1: 'back_classic', '-1': 'back_classic' }, sideTable = { 1: 'table_emerald', '-1': 'table_emerald' };
+let sideBack = { 1: '', '-1': '' }, sideTable = { 1: 'table_emerald', '-1': 'table_emerald' };
 const cosDef = id => (CS.META && CS.META.cosmetics || []).find(c => c.id === id);
 function backTexFor(id) {
   if (!id || id === 'back_classic' && !cosDef(id)) return backT;

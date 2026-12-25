@@ -677,7 +677,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v9.0.2 (2026-12-25 덱 합계 30장)';
+const APP_VERSION = 'v9.0.3 (2026-12-25 AI 뽑기·쓰러짐 뽑기·카메라 고정)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -1431,6 +1431,8 @@ function kill(g, side, slot, o = {}) {
   g.sides[1 - side].score++;
   fx(g, { t: 'death', iid: t.iid, side, slot });
   log(g, `${nm(t)} 사망 → ${pn(g, 1 - side)} +1점`);
+  // 예비 몬스터가 없으면 몬스터 덱에서 1장을 자동으로 뽑아 그 자리를 채울 수 있게
+  if (!s.reserveM.length && s.deckM.length) { s.reserveM.push(s.deckM.pop()); fx(g, { t: 'draw', side }); log(g, `${pn(g, side)}: 예비 몬스터가 없어 덱에서 1장 뽑음`); }
   if (s.reserveM.length) g.pending.push({ side, slot });
   const killer = o.killer && instAt(g, o.killer);
   if (killer && o.killer.side !== side && tv(killer, 'bloodlust')) { heal(g, killer, tv(killer, 'bloodlust')); atkUp(g, killer, 1); }
@@ -1780,6 +1782,9 @@ function aiLook(g, b, list) {
   return best.map(x => x[1]).concat(list);
 }
 function botTick(g) {
+  try { botTick0(g); } catch (e) { console.error('AI tick', e); g.botTimer = null; }
+}
+function botTick0(g) {
   if (!g.ai || g.botTimer || g.phase === 'over' || g.phase === 'waiting') return;
   const b = g.players.findIndex(p => p.bot); if (b < 0) return;
   const want = aiChoose(g, b); if (!want.length) return;
@@ -1787,7 +1792,7 @@ function botTick(g) {
   g.botTimer = setTimeout(() => {
     g.botTimer = null;
     if (rooms.get(g.code) !== g || g.phase === 'over') return;
-    let list = aiChoose(g, b);
+    let list = []; try { list = aiChoose(g, b); } catch (e) { console.error('AI choose', e); list = [{ type: 'pass' }]; }
     if (g.phase === 'battle' && g.ai !== 'easy' && list.length > 1) { try { list = aiLook(g, b, list); } catch (e) { console.error('AI look', e); } }
     for (const a of list) {
       try { act(g, b, a); if (process.env.AI_DEBUG) { g.aiStat = g.aiStat || {}; g.aiStat[a.type] = (g.aiStat[a.type] || 0) + 1; if (g.phase === 'over') console.log('AISTAT', g.ai, JSON.stringify(g.aiStat), g.sides.map(x => x.score)); } break; }
@@ -2343,6 +2348,7 @@ io.on('connection', socket => {
     if (!g) return cb({ error: '참가 중인 게임이 없습니다' });
     const pi = g.players.findIndex(x => x.uid === uid);
     let p = pi;
+    if (process.env.ACT_DEBUG) console.log('ACT', g.code, g.phase, JSON.stringify(a));
     if (g.mode === 'team') {
       p = g.players[pi].team;
       const free = a && (a.type === 'surrender' || a.type === 'draw_offer' || a.type === 'draw_decline');
@@ -2371,6 +2377,9 @@ io.on('connection', socket => {
   });
 });
 
+// 예상 못한 오류 하나로 서버 전체가 꺼져 진행 중인 판이 다 사라지는 일을 막음
+process.on('uncaughtException', e => console.error('uncaught', e));
+process.on('unhandledRejection', e => console.error('unhandled', e));
 async function shutdown() { try { clearTimeout(saveTimer); if (db) await storage.saveDb(db); await storage.close(); } catch (e) {} process.exit(0); }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

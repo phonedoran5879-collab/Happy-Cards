@@ -779,3 +779,13 @@ button.xs{font-size:11px;padding:3px 8px;min-height:0}
 /* 홀로 이음매 방지: 위치는 항상 0~100% 안, 줄기 층은 끝없이 이어지는 무늬로 */
 .cardv .holo{background-position:clamp(0%,var(--px,50%),100%) clamp(0%,var(--py,50%),100%)}
 .cardv .holo::before{inset:-60%;background:repeating-linear-gradient(112deg,rgba(255,255,255,0) 0 18px,rgba(255,255,255,.5) 26px,rgba(255,255,255,0) 34px 56px);background-size:auto;background-position:0 0;transform:translate(calc((50 - var(--pxn,50)) * .35%),calc((50 - var(--pyn,50)) * .35%))}
+
+/* 아래 카드 줄의 검은 배경이 소환 오브 클릭을 막지 않게: 카드만 클릭을 받음 */
+#tray-wrap{pointer-events:none}
+#tray-wrap #tray{pointer-events:auto;max-width:min(100%,calc(100vw - 340px))}
+#tray-wrap #tray-title{pointer-events:none}
+@media (max-width:800px){#tray-wrap #tray{max-width:100%}}
+/* 몬스터가 쓰러져 새 몬스터를 골라야 할 때 예비 카드가 반짝 */
+#tray.pick-now .tcard{animation:pickNow 1s ease-in-out infinite}
+@keyframes pickNow{50%{transform:translateY(-6px);filter:drop-shadow(0 0 10px #ffd75e)}}
+.cardv img.base:not([src]){visibility:hidden}
