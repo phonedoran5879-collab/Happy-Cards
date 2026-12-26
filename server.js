@@ -66,7 +66,7 @@ const META = {
     adjblast:  { label: '폭발 공격', icon: '🧨', desc: '일반 공격 시 대상의 양옆 적에게도 {v} 폭발 데미지' },
     rebirth:   { label: '반쪽 부활', icon: '♻️', desc: '상대 몬스터의 공격으로 쓰러지면 최대 체력·공격력이 절반이 되어 1번 되살아남 (능력 확률도 절반)', novalue: true },
     last_guard:{ label: '최후의 방어', icon: '🔰', unit: '%', v2label: '발동 체력 (이하)', v2def: 2, desc: '체력이 {v2} 이하일 때 상대의 공격·능력을 {v}% 확률로 무효' },
-    bully:     { label: '약자 착취', icon: '🍚', desc: '자신보다 공격력이 낮은 적을 공격하면 그 적의 체력 {v}를 빼앗음' },
+    bully:     { label: '약자 착취', icon: '🍚', desc: '자신보다 공격력이 낮은 적을 공격하면 그 적의 체력 {v}를 빼앗아 내 체력으로 (체력이 꽉 차 있으면 최대 체력이 늘어남)' },
     vanguard:  { label: '선봉 방패', icon: '🪖', desc: '처음 받는 데미지 1번을 완전히 무효 (독·화상 제외)', novalue: true },
     scavenger: { label: '청소부', icon: '🦴', desc: '어느 쪽이든 몬스터가 쓰러질 때마다 공격력 +{v} (최대 3번)' },
     wither:    { label: '쇠약의 손길', icon: '🥀', desc: '공격한 대상의 공격력 -{v}' },
@@ -114,7 +114,7 @@ const META = {
     rally:        { label: '긴급 소집', icon: '📯', target: 'none', desc: '예비 몬스터 1장을 빈 자리에 바로 불러내고 보호막 {v} (턴은 넘어감)' },
     gamble:       { label: '운명의 동전', icon: '🪙', target: 'enemy', desc: '50%: 적 하나에게 {v}의 2배 데미지 / 50%: 자신이 {v} 데미지' },
     mirror:       { label: '거울 방패', icon: '🪞', target: 'none', desc: '다음에 받는 공격·능력 1번을 상대에게 그대로 반사 + 보호막 {v}' },
-    overload:     { label: '과부하', icon: '🔋', target: 'none', desc: '모든 적에게 {v} 데미지, 대신 자신은 다음 턴 과열(행동 불가)' },
+    overload:     { label: '과부하', icon: '🔋', target: 'none', desc: '모든 적에게 {v} 데미지, 대신 자신은 다음 턴 과열(행동 불가) · 함정 등으로 능력이 막혀도 과열은 옴' },
     necro:        { label: '강령술', icon: '⚱️', target: 'none', desc: '내 묘지의 무작위 몬스터 {v}장을 예비 카드로' },
   },
   magics: {
@@ -690,7 +690,7 @@ app.use(express.json({ limit: '30mb' }));
 app.use('/img', storage.imageMiddleware());
 app.use('/vendor/jsm', express.static(path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm'), { maxAge: '30d' }));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), { maxAge: '30d' }));
-const APP_VERSION = 'v9.1.4 (2026-12-25 묘지 보기)';
+const APP_VERSION = 'v9.1.6 (2026-12-26 과부하·봉인의 사슬 수정)';
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
 // 브라우저가 옛날 게임 파일을 붙잡고 있지 않도록: 화면 파일은 항상 새로 확인
 app.use(express.static(path.join(__dirname, 'public'), { setHeaders: (res, p) => { if (/\.(html|js|css)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -1458,7 +1458,10 @@ function damage(g, src, dst, amt, o = {}) {
   if (a && o.attack && a.hp > 0) {
     if (d > 0 && tv(a, 'lifesteal')) heal(g, a, tv(a, 'lifesteal'));
     if (tv(a, 'bully') && t.hp > 0 && effAtk(g, dst.side, t) < effAtk(g, src.side, a)) {
-      const n = Math.min(t.hp, tv(a, 'bully')); t.hp -= n; fx(g, { t: 'dmg', iid: t.iid, v: n }); heal(g, a, n); log(g, `${nm(a)}: 약자 착취! 체력 ${n} 빼앗음`);
+      // 빼앗은 체력은 그대로 내 것: 최대 체력이 꽉 차 있어도 그만큼 최대 체력이 늘어남 (예전엔 꽉 차 있으면 0만 회복돼서 빼앗기만 하고 안 들어왔음)
+      const n = Math.min(t.hp, tv(a, 'bully')); t.hp -= n; fx(g, { t: 'dmg', iid: t.iid, v: n });
+      const room = a.maxHp - a.hp; if (n > room) a.maxHp += n - room; a.hp += n; fx(g, { t: 'heal', iid: a.iid, v: n });
+      log(g, `🍚 ${nm(a)}: 약자 착취! ${nm(t)}의 체력 ${n} 빼앗음 (${a.hp}/${a.maxHp})`);
     }
     if (t.hp > 0) {
       if (tv(a, 'venom')) status(g, t, 'poison', tv(a, 'venom'));
@@ -1592,7 +1595,7 @@ function startTurn(g) {
 }
 function endTurn(g) {
   for (const m of g.sides[g.turn].field.m) if (m) {
-    if (m.st.stun > 0) m.st.stun--; if (m.st.silence > 0) m.st.silence--; m.st.tired = 0;
+    if (m.st.stun > 0) m.st.stun--; if (!m.st.stun) m.st.over = 0; if (m.st.silence > 0) m.st.silence--; m.st.tired = 0;
     if (m.st.empT > 0) { m.st.empT--; if (!m.st.empT) m.st.emp = 0; }
   }
   g.turn = 1 - g.turn; startTurn(g);
@@ -1620,6 +1623,7 @@ function fireTraps(g, side, trigger, ctx = {}) {
     s.grave.push(tc.cardId);
     tidyPending(g); checkWin(g);
     if (g.phase !== 'battle') break;
+    if (res.negate) break;          // 이미 무효가 됐으면 같은 함정을 또 쓰지 않음 (예전엔 봉인의 사슬 2장이 한꺼번에 날아갔음)
   }
   return res;
 }
@@ -1895,6 +1899,11 @@ function frightened(g, u) {
   if (Math.random() < 0.5) { fx(g, { t: 'fail', iid: u.iid }); log(g, `😱 ${nm(u)}이(가) 놀라서 얼어붙었다! (행동 실패)`); return true; }
   log(g, `${nm(u)}이(가) 놀람을 이겨냈다!`); return false;
 }
+// 🔋 과부하 과열: 다음 내 턴 동안 행동 불가 (내 턴 끝에 1, 다음 내 턴 끝에 0)
+function overheat(g, u, negated) {
+  u.st.stun = 2; u.st.over = 1; fx(g, { t: 'status', iid: u.iid, s: 'stun' });
+  log(g, negated ? `🔋 ${nm(u)}: 능력은 막혔지만 과열! 다음 턴 행동 불가` : `🔋 ${nm(u)} 과열! 다음 턴 행동 불가`);
+}
 // 충전이 끝난 자폭 몬스터 폭발
 function explode(g, p, f) {
   const me = g.sides[p], op = g.sides[1 - p], u = me.field.m[f]; if (!u) return;
@@ -1992,7 +2001,7 @@ function useAbility(g, p, f, ti) {
     case 'mirror': u.st.reflect = 1; fx(g, { t: 'status', iid: u.iid, s: 'reflect' }); u.shield += v; fx(g, { t: 'shield', iid: u.iid, v }); log(g, `🪞 ${nm(u)}: 거울 방패!`); break;
     case 'overload':
       for (const i of alive(op)) damage(g, src, { side: 1 - p, slot: i }, v, { pierce });
-      if (self()) { u.st.stun = 2; fx(g, { t: 'status', iid: u.iid, s: 'stun' }); log(g, `🔋 ${nm(u)} 과열! 다음 턴 행동 불가`); }
+      if (self()) overheat(g, u);
       break;
     case 'jumpscare': status(g, t, 'fear', 1); damage(g, src, ts, v, { attack: true, pierce }); break;
     case 'kamikaze': fx(g, { t: 'attack', iid: u.iid, tiid: t.iid }); damage(g, src, ts, v, { attack: true, pierce }); if (self()) { u.hp = 0; kill(g, p, f, { noRevive: true }); } break;
@@ -2267,7 +2276,7 @@ function act(g, p, a) {
     case 'attack': {
       const f = a.from | 0, t = a.target | 0, u = me.field.m[f], tg = op.field.m[t];
       if (!u) E('공격할 몬스터를 골라주세요');
-      if (u.st.stun > 0) E('빙결 상태라 행동할 수 없습니다');
+      if (u.st.stun > 0) E(u.st.over ? '과열 상태라 이번 턴엔 행동할 수 없습니다' : '빙결 상태라 행동할 수 없습니다');
       if (u.st.tired > 0) E('이번 턴엔 행동할 수 없습니다 (교장의 명령)');
       if (!tg) E('공격할 대상이 없습니다');
       if (!targetable(g, 1 - p).includes(t)) E(tg.st.stealth ? '은신 중인 몬스터는 노릴 수 없습니다' : '도발 중인 몬스터를 먼저 공격해야 합니다');
@@ -2291,7 +2300,7 @@ function act(g, p, a) {
     case 'ability': {
       const f = a.from | 0, u = me.field.m[f];
       if (!u || !u.ability) E('특수능력이 없습니다');
-      if (u.st.stun > 0) E('빙결 상태라 행동할 수 없습니다');
+      if (u.st.stun > 0) E(u.st.over ? '과열 상태라 이번 턴엔 행동할 수 없습니다' : '빙결 상태라 행동할 수 없습니다');
       if (u.st.silence > 0) E('특수능력이 봉인되었습니다');
       if (u.st.tired > 0) E('이번 턴엔 행동할 수 없습니다 (교장의 명령)');
       if (u.ability.uses && (u.used || 0) >= u.ability.uses) E(`이 능력은 한 판에 ${u.ability.uses}번까지만 쓸 수 있어요`);
@@ -2309,6 +2318,7 @@ function act(g, p, a) {
       log(g, `${pn(g, p)}: ${nm(u)}의 특수능력 [${u.ability.name}]`);
       const tr = fireTraps(g, 1 - p, 'on_ability', { src: { side: p, slot: f }, ally: def.target === 'enemy' ? { side: 1 - p, slot: ti } : null });
       if (!tr.negate && g.phase === 'battle' && me.field.m[f] === u) useAbility(g, p, f, ti);
+      else if (tr.negate && u.ability.kind === 'overload' && me.field.m[f] === u) overheat(g, u, true);   // 막혀도 힘을 끌어올린 대가(과열)는 받음
       done(g); return;
     }
     case 'pass': log(g, `${pn(g, p)} 턴 넘김`); endTurn(g); return;

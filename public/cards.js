@@ -100,7 +100,7 @@ export function statusList(inst) {
   const o = [];
   if (st.poison) o.push({ k: 'poison', i: '☠️', v: st.poison, c: '#7dff6a', l: `독 ${st.poison}` });
   if (st.burnT) o.push({ k: 'burn', i: '🔥', v: st.burn, c: '#ff9a4a', l: `화상 ${st.burn} (${st.burnT}턴)` });
-  if (st.stun) o.push({ k: 'stun', i: '❄️', v: '', c: '#9fe6ff', l: '빙결 (행동 불가)' });
+  if (st.stun) o.push(st.over ? { k: 'stun', i: '🔋', v: '', c: '#ffb04a', l: '과열 (다음 내 턴 행동 불가)' } : { k: 'stun', i: '❄️', v: '', c: '#9fe6ff', l: '빙결 (행동 불가)' });
   if (st.silence) o.push({ k: 'silence', i: '🔇', v: st.silence, c: '#c9a8ff', l: `봉인 ${st.silence}턴` });
   if (st.vuln) o.push({ k: 'vuln', i: '🎯', v: st.vuln, c: '#ff7a7a', l: `표식 +${st.vuln}` });
   if (st.fear) o.push({ k: 'fear', i: '😱', v: '', c: '#ffd36b', l: '놀람 (다음 행동 50% 실패)' });
